@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>wakeups</title><style>:root{color-scheme:dark light;--bg:#14161a;--fg:#e6e6e6;--mut:#9aa0a6;--line:#2c3036;--panel:#1b1e23;--warn:#e0a030;--bad:#e5534b;--ok:#3fb950;}
+body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:15px;margin:20px 0 8px;color:var(--mut)}
+.card{border:1px solid var(--line);background:var(--panel);border-radius:8px;margin:0 0 12px;overflow:hidden}
+.head{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+.row{display:flex;gap:12px;padding:4px 14px}.row .k{color:var(--mut);min-width:150px}.row .v{font-family:ui-monospace,monospace;word-break:break-all}
+pre{margin:8px 14px;padding:10px;background:var(--bg);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:13px ui-monospace,monospace}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line)}
+button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
+button.primary{background:var(--ok);color:#000;border-color:var(--ok)}button.danger{border-color:var(--bad);color:var(--bad)}
+input{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
+.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
+</style></head><body><main id="root"></main><script>
+let next = 0;
+const pending = new Map();
+const { port1, port2 } = new MessageChannel();
+const handlers = {};
+port1.onmessage = ({ data: m }) => {
+  if (m.event) { if (handlers[m.event]) handlers[m.event](m.data); return; }
+  const cb = pending.get(m.id);
+  if (cb) { pending.delete(m.id); cb(m); }
+};
+function request(msg, send) {
+  const id = ++next;
+  return new Promise((resolve, reject) => {
+    pending.set(id, (m) => (m.error ? reject(m.error) : resolve(m.result)));
+    send({ aoeBridge: 1, id, ...msg });
+  });
+}
+const call = (method, params) => request({ method, params }, (m) => port1.postMessage(m));
+handlers.theme = ({ cssVars }) => {
+  for (const [k, v] of Object.entries(cssVars || {})) document.documentElement.style.setProperty(k, String(v));
+};
+const PLUGIN = "io.cwrau.wakeup";
+async function readState(id) {
+  const all = await call("plugins.uiState");
+  const list = Array.isArray(all) ? all : (all && all.entries) || [];
+  const hit = list.find((e) => e.plugin_id === PLUGIN && e.slot === "page" && e.id === id);
+  return hit ? hit.payload : null;
+}
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Variation_Selector}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u{e0100}-\u{e01ef}]/gu;
+function selectorOk(whole, offset) {
+  const before = Array.from(whole.slice(0, offset)).pop();
+  if (before === undefined) return false;
+  if (/^[\p{So}\p{Sk}]$/u.test(before) && before.codePointAt(0) > 0x7f) return true;
+  return /^[0-9#*]$/.test(before) && whole.codePointAt(offset + 1) === 0x20e3;
+}
+function visible(s) {
+  return String(s).replace(HIDDEN, (c, offset, whole) => {
+    if (c === "\n" || c === "\r" || c === "\t" || c === " ") return c;
+    if ((c === "\ufe0e" || c === "\ufe0f") && selectorOk(whole, offset)) return c;
+    return "⟦U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "⟧";
+  });
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = visible(text);
+  return e;
+}
+function button(label, cls, onClick) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+const confirming = new Set();
+let lastSig = "", state = null;
+function whenText(iso) { return iso ? new Date(iso).toLocaleString() : ""; }
+function render() {
+  const root = document.getElementById("root");
+  root.textContent = "";
+  root.appendChild(el("h1", "", "Wakeups"));
+  if (!state) { root.appendChild(el("div", "empty", "No data yet.")); return; }
+  if (!state.items.length) root.appendChild(el("div", "empty", "No pending wakeups."));
+  for (const it of state.items) {
+    const c = el("div", "card");
+    c.appendChild(el("div", "head", (it.title || it.session) + " · " + (it.kind === "recurring" ? "every " + it.spec : "once") + " · next " + whenText(it.next)));
+    const rows = [["id", it.id], ["session", it.session]];
+    if (it.conditions.length) rows.push(["only while active", it.conditions.join(" ")]);
+    if (it.limits.length) rows.push(["only if limits", it.limits.join(" ")]);
+    if (it.deferredSince) rows.push(["deferred since", it.deferredSince]);
+    if (it.kind === "recurring") rows.push(["runs", String(it.runs)]);
+    for (const [k, v] of rows) { const r = el("div", "row"); r.appendChild(el("span", "k", k)); r.appendChild(el("span", "v", v)); c.appendChild(r); }
+    c.appendChild(el("pre", "", it.message));
+    const actions = el("div", "actions");
+    if (confirming.has(it.id)) {
+      actions.appendChild(button("Confirm cancel", "danger", () => { confirming.delete(it.id); call("action", { method: "wakeup.cancel", params: { id: it.id } }).catch(() => {}); }));
+      actions.appendChild(button("Keep", "", () => { confirming.delete(it.id); render(); }));
+    } else {
+      actions.appendChild(button("Cancel wakeup…", "danger", () => { confirming.add(it.id); render(); }));
+    }
+    c.appendChild(actions);
+    root.appendChild(c);
+  }
+  if (state.more > 0) root.appendChild(el("p", "warn", state.more + " more not shown."));
+}
+async function refresh() {
+  let next;
+  try { next = await readState("wakeups"); } catch (e) { return; }
+  const sig = JSON.stringify(next, (k, v) => (k === "now" ? undefined : v));
+  if (sig === lastSig) return;
+  lastSig = sig;
+  state = next;
+  render();
+}
+request({ method: "ready", params: { nonce: location.hash.slice(1) } }, (m) => parent.postMessage(m, "*", [port2])).then(() => { refresh(); setInterval(refresh, 3000); });
+</script></body></html>

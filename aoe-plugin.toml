@@ -1,0 +1,99 @@
+id = "io.cwrau.wakeup"
+name = "Wakeup"
+version = "0.1.0"
+api_version = 30
+aoe_version = ">=1.26.0, <2.0.0"
+description = "Persistent, reboot-safe scheduled messages to AoE sessions, served as an MCP server. A session manages its own wakeups; anything aimed at another session needs approval in the AoE UI."
+
+# runtime.worker  - the worker.
+# mcp.serve       - the "wakeup" MCP server; the daemon passes the authenticated session id with every call.
+# session.read    - sessions.list: titles, trashed/archived state, target resolution.
+# session.message - delivers wakeups and approval decisions into sessions.
+# notifications   - toasts for approval requests and cancelled wakeups.
+# process.spawn   - systemd-analyze (OnCalendar), date, systemctl (condition units), the push command.
+# fs.read         - the legacy aoe-wakeup records and the agent-limit usage file.
+# fs.write        - the plugin's own state under $XDG_STATE_HOME and the per-session work directories.
+capabilities = ["runtime.worker", "mcp.serve", "session.read", "session.message", "notifications", "process.spawn", "fs.read", "fs.write"]
+
+[runtime]
+kind = "command"
+command = [".aoe-build/wakeup-worker"]
+
+[[runtime.build]]
+command = ["go", "build", "-o", ".aoe-build/wakeup-worker", "./cmd/wakeup-worker"]
+platforms = ["linux"]
+
+[[ui]]
+slot = "header-start"
+id = "pending"
+
+[[ui]]
+slot = "row-badge"
+id = "approval"
+
+[[ui]]
+slot = "row-badge"
+id = "wakeups"
+
+[[ui]]
+slot = "row-column"
+id = "wakeups"
+
+[[ui]]
+slot = "filter-facet"
+id = "wakeups"
+
+[[ui]]
+slot = "pane"
+id = "approvals"
+
+[[ui]]
+slot = "page"
+id = "approvals"
+title = "Wakeup approvals"
+icon = "alarm-clock-check"
+entry = "pages/approvals.html"
+deep_link = true
+
+[[ui]]
+slot = "page"
+id = "wakeups"
+title = "Wakeups"
+icon = "alarm-clock"
+entry = "pages/wakeups.html"
+
+[[provider_calls]]
+name = "import_legacy"
+timeout_ms = 30000
+
+[[provider_calls]]
+name = "status"
+timeout_ms = 5000
+
+[[settings]]
+key = "notify_command"
+label = "Push command"
+description = "Command that sends a phone push (called as `<cmd> -t TITLE MESSAGE` with AOE_ARTIFACT_DIR set to the session). Empty disables pushes. Read at worker start."
+type = "string"
+default = "agent-notification"
+
+[[settings]]
+key = "usage_file"
+label = "Usage file"
+description = "Absolute path of the agent-limit usage.json used by limit filters. Empty means $XDG_STATE_HOME/agent-limit/usage.json. Read at worker start."
+type = "string"
+default = ""
+
+[[settings]]
+key = "legacy_dir"
+label = "Legacy wakeup records"
+description = "Absolute directory of the old aoe-wakeup records read by the import_legacy provider call. Empty means $XDG_STATE_HOME/aoe-wakeup."
+type = "string"
+default = ""
+
+[[settings]]
+key = "work_dir"
+label = "Work directory base"
+description = "Absolute base of the per-session work directories. Empty means $XDG_STATE_HOME/aoe-wakeup/work, the old location, so existing paths stay valid."
+type = "string"
+default = ""
