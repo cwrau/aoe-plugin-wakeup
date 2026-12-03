@@ -6,11 +6,12 @@ import (
 	"slices"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 )
 
 const (
 	PluginID     = "io.cwrau.wakeup"
-	PagePath     = "/plugins/" + PluginID + "/" + PageID
+	PagePath     = page.Path
 	ActivityID   = "wakeups"
 	slotBadge    = "row-badge"
 	slotColumn   = "row-column"

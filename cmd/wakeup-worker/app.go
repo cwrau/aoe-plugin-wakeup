@@ -18,6 +18,7 @@ import (
 	"github.com/cwrau/aoe-plugin-wakeup/internal/legacy"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/mcp"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/store"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/sysx"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/unitwatch"
@@ -149,14 +150,15 @@ func (a *App) Run(ctx context.Context) {
 	a.cal = sysx.Calendar{}
 	dates := sysx.DateParser{}
 
-	a.board = board.NewService(board.Config{Host: a.conn, Canceller: cancelFn(func(ctx context.Context, id string) error { return a.eng.Cancel(ctx, id) }), Records: a.st.List, Log: o.Logger})
+	hub := page.New(a.conn, o.Logger)
+	a.board = board.NewService(board.Config{Page: hub, Host: a.conn, Canceller: cancelFn(func(ctx context.Context, id string) error { return a.eng.Cancel(ctx, id) }), Records: a.st.List, Log: o.Logger})
 	a.eng = engine.New(engine.Config{
 		Store: a.st, Host: hostAdapter, Units: sysx.SystemctlUnits{}, Calendar: a.cal, Timers: timers,
 		Sleep: sysx.Sleep, UsagePath: p.usageFile, Log: o.Logger, OnChange: a.board.Poke,
 	})
 	sched := schedAdapter{a.eng, a.st}
 	a.appr = approvals.NewService(approvals.Config{
-		Host: a.conn, Applier: mcp.NewApplier(sched, dates, time.Now, hostAdapter), Messenger: hostAdapter,
+		Page: hub, Host: a.conn, Applier: mcp.NewApplier(sched, dates, time.Now, hostAdapter), Messenger: hostAdapter,
 		Path: filepath.Join(p.stateRoot, "approvals.json"), Log: o.Logger,
 	})
 	if err := a.appr.Load(); err != nil {

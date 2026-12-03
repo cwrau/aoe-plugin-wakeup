@@ -309,7 +309,7 @@ func SessionPane(items []Request, armed func(id string) bool, now time.Time) map
 			blocks = append(blocks, paneItem(it, armed(it.ID), now))
 		}
 		if hidden > 0 {
-			blocks = append(blocks, map[string]any{"kind": "note", "tone": "warn", "text": fmt.Sprintf("%d more waiting: see the Approvals page.", hidden)})
+			blocks = append(blocks, map[string]any{"kind": "note", "tone": "warn", "text": fmt.Sprintf("%d more waiting: see the Wakeups page.", hidden)})
 		}
 		return map[string]any{"title": "Wakeup approvals", "default_location": "right", "icon": "shield", "blocks": blocks}
 	}

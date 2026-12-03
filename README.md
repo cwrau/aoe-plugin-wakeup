@@ -31,7 +31,7 @@ Tools (agent-side names `mcp__wakeup__<tool>`): `add`, `list`, `edit`, `cancel`,
 
 ### Approving in AoE
 
-Header chip (`N approvals`), session row badge, a pane per requesting session, an Approvals page (deep link from the toast) and a Wakeups page (every pending wakeup, dashboard-only cancel). The page shows the full request: action, requester, target, schedule, conditions and the message verbatim. Approve is two steps (arm for 30 s, then confirm). Requests that are not shown in full cannot be armed or approved.
+Header chip (`N approvals`), session row badge, a pane per requesting session, one Wakeups page (deep link from the toast): waiting approvals on top, then every pending wakeup with a dashboard-only cancel, then recent decisions. The approval section shows the full request: action, requester, target, schedule, conditions and the message verbatim. Approve is two steps (arm for 30 s, then confirm). Requests that are not shown in full cannot be armed or approved.
 
 Sessions with pending wakeups carry a clock chip with the count (deferred ones are counted; the tooltip says how many wait on conditions), a hidden `wakeups` column and a Wakeups sidebar facet (has wakeups, deferred, recurring, one-shot). The chip is removed when the count reaches zero. All of it updates from engine events, with no polling.
 
@@ -82,3 +82,5 @@ go vet ./... && go test -race ./...
 The end-to-end tests run the real worker over pipes against a simulated host with real timers and the real `systemd-analyze`.
 
 The pages are covered by a Playwright suite (`tests/e2e/run.sh`, runs through `nix-shell`, serves the pages behind a stub bridge host). Timers are CLOCK_REALTIME timerfds (absolute, cancel-on-set), so wakeups follow wall-clock time across suspend and clock changes, like systemd calendar timers.
+
+The page state is one payload (`{version: 2, approvals, wakeups}`) pushed by a shared hub, so the two sections never overwrite each other. Approvals get 48 KiB and the wakeup list 11 KiB; the whole stays under 60 KiB and, if it ever would not, the wakeup list is dropped and the page says so, never the approvals. In the worst case of 12 pending requests with 4 KiB messages, 10 are shown and the rest is counted ("more waiting"); the service refuses to arm a request that is not shown in full, so decide the shown ones first.

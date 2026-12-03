@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 )
 
 const (
 	PluginID = "io.cwrau.wakeup"
-	PageID   = "approvals"
-	PagePath = "/plugins/" + PluginID + "/" + PageID
+	PageID   = page.ID
+	PagePath = page.Path
 
 	SlotHeader = "header-start"
 	HeaderID   = "pending"
@@ -40,7 +41,7 @@ const (
 	armTTL          = 30 * time.Second
 	maxHistory      = 50
 	maxReasonRunes  = 200
-	payloadBudget   = 60 << 10
+	payloadBudget   = page.ApprovalsBudget
 	OriginDashboard = "dashboard"
 )
 

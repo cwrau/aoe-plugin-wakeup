@@ -1,0 +1,60 @@
+package page
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+type rec struct{ payloads []json.RawMessage }
+
+func (r *rec) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
+	p := params.(map[string]any)
+	if method != "ui.state.set" || p["slot"] != "page" || p["id"] != ID {
+		panic("unexpected call")
+	}
+	r.payloads = append(r.payloads, p["payload"].(json.RawMessage))
+	return nil, nil
+}
+
+func TestSectionsAreMergedIntoOnePayload(t *testing.T) {
+	r := &rec{}
+	h := New(r, nil)
+	h.Set(context.Background(), SectionApproval, map[string]any{"pending": []int{1}}, "")
+	h.Set(context.Background(), SectionWakeups, map[string]any{"items": []int{2}}, "")
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(r.payloads[len(r.payloads)-1], &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["approvals"]) != `{"pending":[1]}` || string(got["wakeups"]) != `{"items":[2]}` || string(got["version"]) != "2" {
+		t.Fatalf("%s", r.payloads[len(r.payloads)-1])
+	}
+}
+
+func TestUnchangedSectionIsNotPushedAgain(t *testing.T) {
+	r := &rec{}
+	h := New(r, nil)
+	h.Set(context.Background(), SectionApproval, map[string]any{"now": "1", "n": 1}, "n1")
+	h.Set(context.Background(), SectionApproval, map[string]any{"now": "2", "n": 1}, "n1")
+	if len(r.payloads) != 1 {
+		t.Fatalf("pushed %d times", len(r.payloads))
+	}
+}
+
+func TestOversizeWakeupsAreDroppedNeverApprovals(t *testing.T) {
+	r := &rec{}
+	h := New(r, nil)
+	h.Set(context.Background(), SectionApproval, map[string]any{"pending": "approval-marker"}, "")
+	h.Set(context.Background(), SectionWakeups, map[string]any{"items": strings.Repeat("x", Cap)}, "")
+	last := string(r.payloads[len(r.payloads)-1])
+	if len(last) > Cap || !strings.Contains(last, "approval-marker") || strings.Contains(last, "xxxx") || !strings.Contains(last, `"truncated":"wakeups"`) {
+		t.Fatalf("%d bytes: %.200s", len(last), last)
+	}
+}
+
+func TestBudgetsLeaveRoomForTheEnvelope(t *testing.T) {
+	if ApprovalsBudget+WakeupsBudget+1024 > Cap {
+		t.Fatal("budgets exceed the cap")
+	}
+}

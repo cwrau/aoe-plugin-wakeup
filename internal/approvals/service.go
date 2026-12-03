@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/store"
 )
 
@@ -41,6 +42,7 @@ type Config struct {
 	Now       func() time.Time
 	Log       *slog.Logger
 	Refresh   time.Duration
+	Page      *page.Hub
 }
 
 type persisted struct {
@@ -77,6 +79,9 @@ func NewService(cfg Config) *Service {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
+	}
+	if cfg.Page == nil {
+		cfg.Page = page.New(cfg.Host, cfg.Log)
 	}
 	if cfg.Refresh == 0 {
 		cfg.Refresh = time.Minute
@@ -367,7 +372,7 @@ func (s *Service) shownInFull(id string) bool {
 func (s *Service) refuseUnseen(ctx context.Context) {
 	if _, err := s.cfg.Host.Call(ctx, "ui.notify", map[string]any{
 		"title": "Not approved", "tone": "warn",
-		"body": "This request is not shown in full on the Approvals page right now. Deny it, or decide the other pending requests first.",
+		"body": "This request is not shown in full on the Wakeups page right now. Deny it, or decide the other pending requests first.",
 	}); err != nil {
 		s.cfg.Log.Warn("toast failed", "error", err)
 	}
@@ -541,15 +546,15 @@ func (s *Service) publish(ctx context.Context) {
 		s.badged[sess] = true
 	}
 
-	page := PageState(items, s.history, now, payloadBudget)
-	page.Refusal = s.refusal
-	s.whole = make(map[string]bool, len(page.Pending))
-	for _, p := range page.Pending {
+	view := PageState(items, s.history, now, payloadBudget)
+	view.Refusal = s.refusal
+	s.whole = make(map[string]bool, len(view.Pending))
+	for _, p := range view.Pending {
 		s.whole[p.ID] = true
 	}
-	same := page
+	same := view
 	same.Now = ""
-	s.set(ctx, SlotPage, PageID, "", page, mustJSON(same))
+	s.cfg.Page.Set(ctx, page.SectionApproval, view, mustJSON(same))
 }
 
 func (s *Service) Start(ctx context.Context) {

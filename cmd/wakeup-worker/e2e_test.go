@@ -398,7 +398,7 @@ func TestPendingApprovalSurvivesRestart(t *testing.T) {
 	h2 := startWorker(t, dir, sessionsJSON)
 	eventually(t, "page state with the pending request", 5*time.Second, func() bool {
 		for _, c := range h2.calls("ui.state.set") {
-			if c.Params["slot"] == "page" && c.Params["id"] == "approvals" && strings.Contains(fmt.Sprint(c.Params["payload"]), "kept across restart") {
+			if c.Params["slot"] == "page" && c.Params["id"] == "wakeups" && strings.Contains(fmt.Sprint(c.Params["payload"]), "kept across restart") {
 				return true
 			}
 		}

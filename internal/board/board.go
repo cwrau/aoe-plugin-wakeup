@@ -12,14 +12,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 )
 
 const (
-	PageID        = "wakeups"
+	PageID        = page.ID
 	MethodCancel  = "wakeup.cancel"
 	MethodRefresh = "wakeup.refresh"
 	MessageRunes  = 600
-	budget        = 60 << 10
+	budget        = page.WakeupsBudget
 	origin        = "dashboard"
 )
 
@@ -115,12 +116,12 @@ type Config struct {
 	Records   func() ([]model.Record, error)
 	Now       func() time.Time
 	Log       *slog.Logger
+	Page      *page.Hub
 }
 
 type Service struct {
 	cfg         Config
 	mu          sync.Mutex
-	pushed      string
 	poke        chan struct{}
 	chips       map[string]string
 	facetPushed bool
@@ -130,6 +131,9 @@ type Service struct {
 func NewService(cfg Config) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Page == nil {
+		cfg.Page = page.New(cfg.Host, cfg.Log)
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -190,17 +194,7 @@ func (s *Service) Publish(ctx context.Context) {
 	same := state
 	same.Now = ""
 	cmp, _ := json.Marshal(same)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.pushed == string(cmp) {
-		return
-	}
-	params := map[string]any{"slot": "page", "id": PageID, "payload": state}
-	if _, err := s.cfg.Host.Call(ctx, "ui.state.set", params); err != nil {
-		s.cfg.Log.Warn("pushing the wakeups page failed", "error", err)
-		return
-	}
-	s.pushed = string(cmp)
+	s.cfg.Page.Set(ctx, page.SectionWakeups, state, string(cmp))
 }
 
 func (s *Service) HandleAction(ctx context.Context, method string, raw json.RawMessage) {

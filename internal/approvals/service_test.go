@@ -381,7 +381,7 @@ func TestPublishPushesChipBadgePaneAndPage(t *testing.T) {
 		}
 	}
 	f.host.mu.Unlock()
-	for _, want := range []string{"header-start/pending", "row-badge/approval", "pane/approvals", "page/approvals"} {
+	for _, want := range []string{"header-start/pending", "row-badge/approval", "pane/approvals", "page/wakeups"} {
 		if !set[want] {
 			t.Errorf("not pushed: %s (%v)", want, set)
 		}
@@ -433,7 +433,8 @@ func (f *fx) pageState(t *testing.T) map[string]any {
 		c := f.host.calls[i]
 		if c.Method == "ui.state.set" && c.Params["slot"] == SlotPage {
 			p, _ := c.Params["payload"].(map[string]any)
-			return p
+			sec, _ := p["approvals"].(map[string]any)
+			return sec
 		}
 	}
 	t.Fatal("no page state pushed")

@@ -49,18 +49,11 @@ id = "approvals"
 
 [[ui]]
 slot = "page"
-id = "approvals"
-title = "Wakeup approvals"
-icon = "alarm-clock-check"
-entry = "pages/approvals.html"
-deep_link = true
-
-[[ui]]
-slot = "page"
 id = "wakeups"
 title = "Wakeups"
 icon = "alarm-clock"
 entry = "pages/wakeups.html"
+deep_link = true
 
 [[provider_calls]]
 name = "import_legacy"

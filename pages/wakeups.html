@@ -11,7 +11,7 @@ pre{margin:8px 14px;padding:10px;background:var(--bg);border:1px solid var(--lin
 button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
 button.primary{background:var(--ok);color:#000;border-color:var(--ok)}button.danger{border-color:var(--bad);color:var(--bad)}
 input{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
-.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
+.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
 </style></head><body><main id="root"></main><script>
 let next = 0;
 const pending = new Map();
@@ -66,36 +66,103 @@ function button(label, cls, onClick) {
   b.addEventListener("click", onClick);
   return b;
 }
-const confirming = new Set();
-let lastSig = "", state = null;
+const confirming = new Map();
+const cancelling = new Set();
+let lastSig = "", state = null, focus = null;
+function act(method, params) { return call("action", { method, params }).catch(() => {}); }
 function whenText(iso) { return iso ? new Date(iso).toLocaleString() : ""; }
+function renderCard(p) {
+  const c = el("div", "card");
+  if (focus === p.id) c.style.outline = "2px solid var(--warn)";
+  c.appendChild(el("div", "head", p.summary));
+  const facts = p.facts.slice();
+  facts.push({ key: "expires", value: whenText(p.expiresAt) });
+  for (const f of facts) {
+    const r = el("div", "row");
+    r.appendChild(el("span", "k", f.key));
+    r.appendChild(el("span", "v", f.value));
+    c.appendChild(r);
+  }
+  if (p.current) {
+    c.appendChild(el("div", "row")).appendChild(el("span", "k", "current message, replaced by this edit"));
+    c.appendChild(el("pre", "current", p.current));
+  }
+  if (p.message) {
+    c.appendChild(el("div", "row")).appendChild(el("span", "k", "message (verbatim)"));
+    c.appendChild(el("pre", "message", p.message));
+  }
+  const actions = el("div", "actions");
+  const reason = el("input"); reason.placeholder = "reason (optional)";
+  if (confirming.has(p.id)) {
+    actions.appendChild(button("Confirm approve", "primary", () => { confirming.delete(p.id); act("approval.approve", { id: p.id, confirmed: true }); }));
+    actions.appendChild(button("Cancel", "", () => { confirming.delete(p.id); render(); }));
+  } else {
+    actions.appendChild(button("Approve…", "", () => { confirming.set(p.id, Date.now()); render(); }));
+  }
+  actions.appendChild(reason);
+  actions.appendChild(button("Deny", "danger", () => { confirming.delete(p.id); act("approval.deny", { id: p.id, reason: reason.value }); }));
+  c.appendChild(actions);
+  return c;
+}
+function renderWakeup(it) {
+  const c = el("div", "card");
+  c.appendChild(el("div", "head", (it.title || it.session) + " · " + (it.kind === "recurring" ? "every " + it.spec : "once") + " · next " + whenText(it.next)));
+  const rows = [["id", it.id], ["session", it.session]];
+  if (it.conditions.length) rows.push(["only while active", it.conditions.join(" ")]);
+  if (it.limits.length) rows.push(["only if limits", it.limits.join(" ")]);
+  if (it.deferredSince) rows.push(["deferred since", it.deferredSince]);
+  if (it.kind === "recurring") rows.push(["runs", String(it.runs)]);
+  for (const [k, v] of rows) { const r = el("div", "row"); r.appendChild(el("span", "k", k)); r.appendChild(el("span", "v", v)); c.appendChild(r); }
+  c.appendChild(el("pre", "", it.message));
+  const actions = el("div", "actions");
+  if (cancelling.has(it.id)) {
+    actions.appendChild(button("Confirm cancel", "danger", () => { cancelling.delete(it.id); act("wakeup.cancel", { id: it.id }); }));
+    actions.appendChild(button("Keep", "", () => { cancelling.delete(it.id); render(); }));
+  } else {
+    actions.appendChild(button("Cancel wakeup…", "danger", () => { cancelling.add(it.id); render(); }));
+  }
+  c.appendChild(actions);
+  return c;
+}
+function renderApprovals(root, a) {
+  root.appendChild(el("h2", "", "Waiting for approval"));
+  root.appendChild(el("p", "mut", "Approving does exactly what is shown, with the message verbatim. Only a dashboard login can decide."));
+  if (a.refusal) {
+    const origin = a.refusal.origin || "unknown";
+    const banner = el("div", "refusal", "Refused at " + whenText(a.refusal.at) + ": the server ignored your " + a.refusal.method.replace("approval.", "") + " because this login is a \"" + origin + "\" login. Only a dashboard passphrase login (aoe serve --auth passphrase) can decide approvals.");
+    banner.setAttribute("role", "alert");
+    root.appendChild(banner);
+  }
+  if (!a.pending.length) root.appendChild(el("div", "empty", "Nothing waits for you."));
+  for (const p of a.pending) root.appendChild(renderCard(p));
+  if (a.more > 0) root.appendChild(el("p", "warn", a.more + " more waiting; decide the shown ones first."));
+}
+function renderWakeups(root, w, truncated) {
+  root.appendChild(el("h2", "", "Pending wakeups"));
+  if (truncated) { root.appendChild(el("p", "warn", "The wakeup list is not shown: it does not fit next to the approvals right now.")); return; }
+  if (!w) { root.appendChild(el("div", "empty", "No data yet.")); return; }
+  if (!w.items.length) root.appendChild(el("div", "empty", "No pending wakeups."));
+  for (const it of w.items) root.appendChild(renderWakeup(it));
+  if (w.more > 0) root.appendChild(el("p", "warn", w.more + " more not shown."));
+}
+function renderHistory(root, a) {
+  root.appendChild(el("h2", "", "Recent decisions"));
+  for (const d of a.history) {
+    const r = el("div", "row");
+    r.appendChild(el("span", "k", whenText(d.at) + " " + d.outcome));
+    r.appendChild(el("span", "v", d.summary + (d.reason ? " (" + d.reason + ")" : "")));
+    root.appendChild(r);
+  }
+}
 function render() {
   const root = document.getElementById("root");
   root.textContent = "";
   root.appendChild(el("h1", "", "Wakeups"));
   if (!state) { root.appendChild(el("div", "empty", "No data yet.")); return; }
-  if (!state.items.length) root.appendChild(el("div", "empty", "No pending wakeups."));
-  for (const it of state.items) {
-    const c = el("div", "card");
-    c.appendChild(el("div", "head", (it.title || it.session) + " · " + (it.kind === "recurring" ? "every " + it.spec : "once") + " · next " + whenText(it.next)));
-    const rows = [["id", it.id], ["session", it.session]];
-    if (it.conditions.length) rows.push(["only while active", it.conditions.join(" ")]);
-    if (it.limits.length) rows.push(["only if limits", it.limits.join(" ")]);
-    if (it.deferredSince) rows.push(["deferred since", it.deferredSince]);
-    if (it.kind === "recurring") rows.push(["runs", String(it.runs)]);
-    for (const [k, v] of rows) { const r = el("div", "row"); r.appendChild(el("span", "k", k)); r.appendChild(el("span", "v", v)); c.appendChild(r); }
-    c.appendChild(el("pre", "", it.message));
-    const actions = el("div", "actions");
-    if (confirming.has(it.id)) {
-      actions.appendChild(button("Confirm cancel", "danger", () => { confirming.delete(it.id); call("action", { method: "wakeup.cancel", params: { id: it.id } }).catch(() => {}); }));
-      actions.appendChild(button("Keep", "", () => { confirming.delete(it.id); render(); }));
-    } else {
-      actions.appendChild(button("Cancel wakeup…", "danger", () => { confirming.add(it.id); render(); }));
-    }
-    c.appendChild(actions);
-    root.appendChild(c);
-  }
-  if (state.more > 0) root.appendChild(el("p", "warn", state.more + " more not shown."));
+  const a = state.approvals || { pending: [], more: 0, history: [] };
+  renderApprovals(root, a);
+  renderWakeups(root, state.wakeups, state.truncated === "wakeups");
+  renderHistory(root, a);
 }
 async function refresh() {
   let next;
@@ -103,8 +170,10 @@ async function refresh() {
   const sig = JSON.stringify(next, (k, v) => (k === "now" ? undefined : v));
   if (sig === lastSig) return;
   lastSig = sig;
+  if (next && next.approvals && next.approvals.refusal) confirming.clear();
   state = next;
   render();
 }
-request({ method: "ready", params: { nonce: location.hash.slice(1) } }, (m) => parent.postMessage(m, "*", [port2])).then(() => { refresh(); setInterval(refresh, 3000); });
+handlers.context = (ctx) => { if (ctx && ctx.link) { focus = ctx.link; render(); } };
+request({ method: "ready", params: { nonce: location.hash.slice(1) } }, (m) => parent.postMessage(m, "*", [port2])).then(() => { refresh(); setInterval(refresh, 2000); });
 </script></body></html>
