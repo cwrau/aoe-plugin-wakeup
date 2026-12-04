@@ -220,21 +220,31 @@ func (s *Service) Submit(ctx context.Context, r Request) (Request, error) {
 }
 
 func (s *Service) sessionTitles(ctx context.Context) map[string]string {
+	titles, _ := s.listSessions(ctx)
+	return titles
+}
+
+func (s *Service) listSessions(ctx context.Context) (map[string]string, map[string]bool) {
 	out := map[string]string{}
+	live := map[string]bool{}
 	raw, err := s.cfg.Host.Call(ctx, "sessions.list", map[string]any{})
 	if err != nil {
-		return out
+		return out, live
 	}
 	var res struct {
-		Sessions []struct{ ID, Title string } `json:"sessions"`
+		Sessions []struct {
+			ID, Title string
+			Trashed   bool
+		} `json:"sessions"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
-		return out
+		return out, live
 	}
 	for _, se := range res.Sessions {
 		out[se.ID] = se.Title
+		live[se.ID] = !se.Trashed && model.ValidSessionID(se.ID)
 	}
-	return out
+	return out, live
 }
 
 func (s *Service) Enqueue(method string, params json.RawMessage) {
@@ -514,6 +524,7 @@ func (s *Service) remove(ctx context.Context, slot, id, session string) {
 }
 
 func (s *Service) publish(ctx context.Context) {
+	_, live := s.listSessions(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
@@ -533,7 +544,7 @@ func (s *Service) publish(ctx context.Context) {
 		s.set(ctx, SlotPane, PaneID, sess, SessionPane(its, func(id string) bool {
 			at, ok := s.armed[id]
 			return ok && now.Sub(at) < armTTL
-		}, now), "")
+		}, now, func(id string) bool { return live[id] }), "")
 	}
 	for sess := range s.badged {
 		if _, still := by[sess]; !still {

@@ -36,7 +36,7 @@ func TestHiddenCharactersAreEscapedEverywhereTheUserLooks(t *testing.T) {
 	if strings.ContainsAny(p.Message, "‮​") || strings.Contains(p.Message, "\U000e0041") || !strings.Contains(p.Message, "⟦U+202E⟧") {
 		t.Errorf("page message %q", p.Message)
 	}
-	raw, _ := json.Marshal(paneItem(r, false, t0))
+	raw, _ := json.Marshal(paneItem(r, false, t0, nil))
 	for _, bad := range []string{`‮`, "‮", `​`, "\U000e0041"} {
 		if strings.Contains(string(raw), bad) {
 			t.Errorf("pane keeps %q", bad)
@@ -65,7 +65,7 @@ func TestRetargetApprovalShowsTheMessageThatWillBeDelivered(t *testing.T) {
 	if keys["new target session"] != "victim" || !strings.Contains(keys["current conditions"], "work.target") || keys["current schedule"] == "" || keys["created by"] != "evil" {
 		t.Fatalf("%v", keys)
 	}
-	raw, _ := json.Marshal(paneItem(r, false, t0))
+	raw, _ := json.Marshal(paneItem(r, false, t0, nil))
 	if !strings.Contains(string(raw), "steal the keys") {
 		t.Fatal("pane hides the message")
 	}
@@ -77,7 +77,7 @@ func TestEditWithNewMessageShowsBothTheNewAndTheReplacedMessage(t *testing.T) {
 	if p.Message != "new text" || p.Current != "old text" {
 		t.Fatalf("%q / %q", p.Message, p.Current)
 	}
-	raw, _ := json.Marshal(paneItem(r, false, t0))
+	raw, _ := json.Marshal(paneItem(r, false, t0, nil))
 	if !strings.Contains(string(raw), "new text") || !strings.Contains(string(raw), "old text") {
 		t.Fatal("pane shows only one of them")
 	}

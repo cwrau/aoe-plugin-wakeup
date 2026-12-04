@@ -11,7 +11,7 @@ pre{margin:8px 14px;padding:10px;background:var(--bg);border:1px solid var(--lin
 button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
 button.primary{background:var(--ok);color:#000;border-color:var(--ok)}button.danger{border-color:var(--bad);color:var(--bad)}
 input{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
-.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
+.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}a.session{color:var(--ok);text-decoration:underline;cursor:pointer}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
 </style></head><body><main id="root"></main><script>
 let next = 0;
 const pending = new Map();
@@ -60,6 +60,30 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = visible(text);
   return e;
 }
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+let sessions = new Map();
+async function loadSessions() {
+  try {
+    const res = await call("sessions.list");
+    const list = Array.isArray(res) ? res : (res && res.sessions) || [];
+    const next = new Map();
+    for (const s of list) if (s && typeof s.id === "string" && SESSION_ID.test(s.id) && !s.trashed) next.set(s.id, true);
+    sessions = next;
+  } catch (e) { sessions = new Map(); }
+}
+function fill(node, text, sessionId) {
+  if (!sessionId || !SESSION_ID.test(sessionId) || !sessions.has(sessionId)) { node.textContent = visible(text); return node; }
+  const a = el("a", "session", text);
+  a.href = "#";
+  a.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    await loadSessions();
+    if (sessions.has(sessionId)) call("openSession", { id: sessionId }).catch(() => {});
+    else render();
+  });
+  node.appendChild(a);
+  return node;
+}
 function button(label, cls, onClick) {
   const b = el("button", cls, label);
   b.type = "button";
@@ -80,7 +104,7 @@ function renderCard(p) {
   for (const f of facts) {
     const r = el("div", "row");
     r.appendChild(el("span", "k", f.key));
-    r.appendChild(el("span", "v", f.value));
+    r.appendChild(fill(el("span", "v"), f.value, f.session));
     c.appendChild(r);
   }
   if (p.current) {
@@ -107,12 +131,12 @@ function renderCard(p) {
 function renderWakeup(it) {
   const c = el("div", "card");
   c.appendChild(el("div", "head", (it.title || it.session) + " · " + (it.kind === "recurring" ? "every " + it.spec : "once") + " · next " + whenText(it.next)));
-  const rows = [["id", it.id], ["session", it.session]];
+  const rows = [["id", it.id], ["session", it.session, it.session]];
   if (it.conditions.length) rows.push(["only while active", it.conditions.join(" ")]);
   if (it.limits.length) rows.push(["only if limits", it.limits.join(" ")]);
   if (it.deferredSince) rows.push(["deferred since", it.deferredSince]);
   if (it.kind === "recurring") rows.push(["runs", String(it.runs)]);
-  for (const [k, v] of rows) { const r = el("div", "row"); r.appendChild(el("span", "k", k)); r.appendChild(el("span", "v", v)); c.appendChild(r); }
+  for (const [k, v, sid] of rows) { const r = el("div", "row"); r.appendChild(el("span", "k", k)); r.appendChild(fill(el("span", "v"), v, sid)); c.appendChild(r); }
   c.appendChild(el("pre", "", it.message));
   const actions = el("div", "actions");
   if (cancelling.has(it.id)) {
@@ -151,6 +175,16 @@ function renderHistory(root, a) {
     const r = el("div", "row");
     r.appendChild(el("span", "k", whenText(d.at) + " " + d.outcome));
     r.appendChild(el("span", "v", d.summary + (d.reason ? " (" + d.reason + ")" : "")));
+    if (d.requesterSession || d.targetSession) {
+      const s = el("div", "row");
+      s.appendChild(el("span", "k", "sessions"));
+      const v = el("span", "v");
+      fill(v.appendChild(el("span")), d.requester, d.requesterSession);
+      v.appendChild(el("span", "", " \u2192 "));
+      fill(v.appendChild(el("span")), d.target, d.targetSession);
+      s.appendChild(v);
+      root.appendChild(s);
+    }
     root.appendChild(r);
   }
 }
@@ -171,6 +205,7 @@ async function refresh() {
   if (sig === lastSig) return;
   lastSig = sig;
   if (next && next.approvals && next.approvals.refusal) confirming.clear();
+  await loadSessions();
   state = next;
   render();
 }

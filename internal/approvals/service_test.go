@@ -14,9 +14,10 @@ import (
 )
 
 type fakeHost struct {
-	mu     sync.Mutex
-	calls  []call
-	failOn string
+	mu       sync.Mutex
+	calls    []call
+	failOn   string
+	sessions string
 }
 
 type call struct {
@@ -35,6 +36,9 @@ func (h *fakeHost) Call(_ context.Context, method string, params any) (json.RawM
 		return nil, errors.New("host failed")
 	}
 	if method == "sessions.list" {
+		if h.sessions != "" {
+			return json.RawMessage(h.sessions), nil
+		}
 		return json.RawMessage(`{"sessions":[{"id":"req","title":"Requester title"},{"id":"tgt","title":"Target title"}]}`), nil
 	}
 	return json.RawMessage(`{}`), nil

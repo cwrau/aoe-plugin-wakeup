@@ -58,7 +58,7 @@ func TestFactsForEditAndCancelNameTheWakeup(t *testing.T) {
 
 func TestPaneShowsFullMessageInASafeFence(t *testing.T) {
 	msg := "```\nbreak out ```` and more ``````````"
-	p := SessionPane([]Request{req("a1", msg)}, func(string) bool { return false }, t0)
+	p := SessionPane([]Request{req("a1", msg)}, func(string) bool { return false }, t0, nil)
 	raw, _ := json.Marshal(p)
 	if !strings.Contains(string(raw), "break out") {
 		t.Fatal("message not shown")
@@ -123,8 +123,8 @@ func buttons(p map[string]any) []string {
 }
 
 func TestPaneButtonsFollowArmedState(t *testing.T) {
-	idle := buttons(SessionPane([]Request{req("a1", "m")}, func(string) bool { return false }, t0))
-	armed := buttons(SessionPane([]Request{req("a1", "m")}, func(string) bool { return true }, t0))
+	idle := buttons(SessionPane([]Request{req("a1", "m")}, func(string) bool { return false }, t0, nil))
+	armed := buttons(SessionPane([]Request{req("a1", "m")}, func(string) bool { return true }, t0, nil))
 	if strings.Join(idle, ",") != "Approve…,Deny" {
 		t.Fatalf("idle %v", idle)
 	}
@@ -134,7 +134,7 @@ func TestPaneButtonsFollowArmedState(t *testing.T) {
 }
 
 func TestPaneMethodsCarryOnlyTheID(t *testing.T) {
-	p := SessionPane([]Request{req("a1", "m")}, func(string) bool { return false }, t0)
+	p := SessionPane([]Request{req("a1", "m")}, func(string) bool { return false }, t0, nil)
 	raw, _ := json.Marshal(p)
 	if strings.Contains(string(raw), `"origin"`) || strings.Contains(string(raw), `"confirmed":true`) {
 		t.Fatalf("buttons must not carry origin or a pre-set confirmation: %s", raw)

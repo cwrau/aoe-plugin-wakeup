@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/engine"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/jsonrpc"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 )
 
 type Caller interface {
@@ -138,10 +138,8 @@ type CommandPusher struct {
 	ArtifactBase string
 }
 
-var sessionDir = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$`)
-
 func (p CommandPusher) Push(ctx context.Context, session, title, body string) {
-	if p.Bin == "" || !sessionDir.MatchString(session) {
+	if p.Bin == "" || !model.ValidSessionID(session) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

@@ -74,3 +74,7 @@ var unitName = regexp.MustCompile(`^[A-Za-z0-9_:.\\@][A-Za-z0-9:_.\\@-]*\.(servi
 const MaxUnitBytes = 128
 
 func ValidUnit(u string) bool { return len(u) <= MaxUnitBytes && unitName.MatchString(u) }
+
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$`)
+
+func ValidSessionID(s string) bool { return sessionID.MatchString(s) }

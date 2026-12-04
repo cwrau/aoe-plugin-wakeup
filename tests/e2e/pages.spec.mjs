@@ -21,8 +21,9 @@ const noWakeups = { version: 1, now: "2026-10-29T12:00:00Z", items: [], more: 0 
 const openA = (page, approvals) => open(page, combined(approvals, noWakeups));
 const openW = (page, wakeups) => open(page, combined(approvalsState({ pending: [] }), wakeups));
 
-async function open(page, entries) {
+async function open(page, entries, sessions = { sessions: [] }) {
   await page.goto(srv.base + "/shell?page=wakeups");
+  await page.evaluate((s) => { window.__sessions = s; }, sessions);
   await page.evaluate((e) => window.__setState(e), entries);
   return page.frameLocator("#f");
 }
@@ -221,4 +222,72 @@ test("one page: a truncated wakeup list is announced and approvals stay", async 
   const f = await open(page, [entry("wakeups", { version: 2, approvals: approvalsState(), truncated: "wakeups" })]);
   await expect(f.getByText("does not fit next to the approvals")).toBeVisible();
   await expect(f.getByRole("button", { name: "Approve…" })).toBeVisible();
+});
+
+const live = { sessions: [{ id: "req", title: "Requester" }, { id: "tgt", title: "Target" }, { id: "gone", title: "Old", trashed: true }, { id: "bad id", title: "Spaces" }] };
+
+const linked = (id, extra = {}) => {
+  const item = approval(id, "see /session/tgt and [x](/session/req)");
+  item.facts = [
+    { key: "requested by", value: "req", session: "req" },
+    { key: "target session", value: "tgt", session: "tgt" },
+    { key: "action", value: "schedule a wakeup" },
+  ];
+  return { ...item, ...extra };
+};
+
+test("sessions: requester and target open their session through the bridge only", async ({ page }) => {
+  const f = await open(page, combined(approvalsState({ pending: [linked("ffff6666")] }), noWakeups), live);
+  const req = f.locator("a.session", { hasText: "req" });
+  const tgt = f.locator("a.session", { hasText: "tgt" });
+  await expect(req).toHaveAttribute("href", "#");
+  await req.click();
+  await tgt.click();
+  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ id: "req" }, { id: "tgt" }]);
+  expect(await page.evaluate(() => window.__actions)).toEqual([]);
+  expect(page.url()).toContain("/shell?page=wakeups");
+  await expect(f.getByRole("button", { name: "Approve…" })).toBeVisible();
+});
+
+test("sessions: trashed, unknown and malformed ids are plain text", async ({ page }) => {
+  const item = linked("gggg7777");
+  item.facts = [
+    { key: "requested by", value: "gone", session: "gone" },
+    { key: "target session", value: "nobody", session: "nobody" },
+    { key: "new target session", value: "bad id", session: "bad id" },
+    { key: "created by", value: "javascript:x", session: "javascript:x" },
+  ];
+  const f = await open(page, combined(approvalsState({ pending: [item] }), noWakeups), live);
+  await expect(f.locator(".card .row .v").first()).toHaveText("gone");
+  await expect(f.locator("a")).toHaveCount(0);
+});
+
+test("sessions: a link comes from the id field, never from titles or message text", async ({ page }) => {
+  const item = linked("hhhh8888");
+  item.facts = [{ key: "target session", value: "Requester", session: "" }];
+  item.summary = "Wakeup for req: /session/req";
+  const f = await open(page, combined(approvalsState({ pending: [item] }), noWakeups), live);
+  await expect(f.locator("a")).toHaveCount(0);
+});
+
+test("sessions: a wakeup's session and the decision history link too", async ({ page }) => {
+  const history = [{ id: "h1", requester: "req", requesterSession: "req", target: "gone", targetSession: "gone", summary: "old", outcome: "approved", reason: "", at: "2026-10-29T11:00:00Z" }];
+  const f = await open(page, combined(approvalsState({ pending: [], history }), wakeupsState()), live);
+  await expect(f.locator("a.session")).toHaveText(["req"]);
+  await f.locator("a.session").click();
+  await expect.poll(() => page.evaluate(() => window.__opened)).toEqual([{ id: "req" }]);
+  const wk = wakeupsState();
+  wk.items[0].session = "tgt";
+  await page.evaluate((e) => window.__setState(e), combined(approvalsState({ pending: [] }), wk));
+  await expect(f.locator("a.session", { hasText: "tgt" })).toBeVisible({ timeout: 5000 });
+});
+
+test("sessions: a session trashed after render stops opening on click", async ({ page }) => {
+  const f = await open(page, combined(approvalsState({ pending: [linked("iiii9999")] }), noWakeups), live);
+  const req = f.locator("a.session", { hasText: "req" });
+  await expect(req).toBeVisible();
+  await page.evaluate(() => { window.__sessions = { sessions: [{ id: "req", title: "Requester", trashed: true }] }; });
+  await req.click();
+  await expect(f.locator("a.session")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__opened)).toEqual([]);
 });

@@ -265,13 +265,17 @@ func action(label, method, id string, extra map[string]any) map[string]any {
 	return a
 }
 
-func paneItem(r Request, armed bool, now time.Time) map[string]any {
+func paneItem(r Request, armed bool, now time.Time, linkable func(string) bool) map[string]any {
 	var children []any
 	for _, f := range Facts(r) {
 		if isMessageKey(f.Key) {
 			continue
 		}
-		children = append(children, map[string]any{"kind": "row", "label": f.Key, "value": f.Value, "mono": true})
+		row := map[string]any{"kind": "row", "label": f.Key, "value": f.Value, "mono": true}
+		if id := sessionOfFact(r, f.Key); id != "" && linkable != nil && linkable(id) {
+			row["href"] = "/session/" + id
+		}
+		children = append(children, row)
 	}
 	message, current := messageParts(r)
 	if current != "" {
@@ -302,11 +306,11 @@ func paneItem(r Request, armed bool, now time.Time) map[string]any {
 	}
 }
 
-func SessionPane(items []Request, armed func(id string) bool, now time.Time) map[string]any {
+func SessionPane(items []Request, armed func(id string) bool, now time.Time, linkable func(string) bool) map[string]any {
 	build := func(shown []Request, hidden int) map[string]any {
 		blocks := []any{map[string]any{"kind": "note", "text": "These wakeup requests wait for you. Approving does exactly what is shown, with the message verbatim."}}
 		for _, it := range shown {
-			blocks = append(blocks, paneItem(it, armed(it.ID), now))
+			blocks = append(blocks, paneItem(it, armed(it.ID), now, linkable))
 		}
 		if hidden > 0 {
 			blocks = append(blocks, map[string]any{"kind": "note", "tone": "warn", "text": fmt.Sprintf("%d more waiting: see the Wakeups page.", hidden)})
@@ -323,8 +327,9 @@ func SessionPane(items []Request, armed func(id string) bool, now time.Time) map
 }
 
 type PageFact struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	Session string `json:"session,omitempty"`
 }
 
 type PageItem struct {
@@ -341,13 +346,15 @@ type PageItem struct {
 }
 
 type PageDecision struct {
-	ID        string `json:"id"`
-	Requester string `json:"requester"`
-	Target    string `json:"target"`
-	Summary   string `json:"summary"`
-	Outcome   string `json:"outcome"`
-	Reason    string `json:"reason"`
-	At        string `json:"at"`
+	ID               string `json:"id"`
+	Requester        string `json:"requester"`
+	RequesterSession string `json:"requesterSession,omitempty"`
+	Target           string `json:"target"`
+	TargetSession    string `json:"targetSession,omitempty"`
+	Summary          string `json:"summary"`
+	Outcome          string `json:"outcome"`
+	Reason           string `json:"reason"`
+	At               string `json:"at"`
 }
 
 type PageStateView struct {
@@ -376,7 +383,7 @@ func pageItem(r Request) PageItem {
 		if isMessageKey(f.Key) {
 			continue
 		}
-		p.Facts = append(p.Facts, PageFact(f))
+		p.Facts = append(p.Facts, PageFact{Key: f.Key, Value: f.Value, Session: sessionOfFact(r, f.Key)})
 	}
 	return p
 }
@@ -384,7 +391,7 @@ func pageItem(r Request) PageItem {
 func PageState(items []Request, history []Decision, now time.Time, budget int) PageStateView {
 	st := PageStateView{Version: 1, Now: rfc(now), Pending: []PageItem{}, History: make([]PageDecision, 0, len(history))}
 	for _, d := range history {
-		st.History = append(st.History, PageDecision{ID: d.ID, Requester: d.Requester, Target: d.Target, Summary: d.Summary, Outcome: d.Outcome, Reason: d.Reason, At: rfc(d.At)})
+		st.History = append(st.History, PageDecision{ID: d.ID, Requester: d.Requester, RequesterSession: validSession(d.Requester), Target: d.Target, TargetSession: validSession(d.Target), Summary: d.Summary, Outcome: d.Outcome, Reason: d.Reason, At: rfc(d.At)})
 	}
 	sorted := slices.Clone(items)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].RequestedAt.Before(sorted[j].RequestedAt) })
@@ -414,4 +421,27 @@ type Refusal struct {
 	Method string `json:"method"`
 	Origin string `json:"origin"`
 	At     string `json:"at"`
+}
+
+func validSession(id string) string {
+	if model.ValidSessionID(id) {
+		return id
+	}
+	return ""
+}
+
+func sessionOfFact(r Request, key string) string {
+	switch key {
+	case "requested by":
+		return validSession(r.Requester)
+	case "target session":
+		return validSession(r.Target)
+	case "new target session":
+		return validSession(r.Payload.NewSession)
+	case "created by":
+		if r.Payload.Snap != nil {
+			return validSession(r.Payload.Snap.Creator)
+		}
+	}
+	return ""
 }

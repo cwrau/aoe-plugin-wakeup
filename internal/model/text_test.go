@@ -130,3 +130,18 @@ func TestEmojiPresentationSelectorOnlyAfterASymbolAndOnlyOnce(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestValidSessionID(t *testing.T) {
+	good := []string{"a", "ea3e7aadeb7f464b", "A1._-x", strings.Repeat("a", 120)}
+	bad := []string{"", "-a", ".a", "_a", "a b", "a/b", "../x", "a?b", "a#b", "a\n", "a‮", "é", strings.Repeat("a", 121), "javascript:x", "a%2f"}
+	for _, s := range good {
+		if !ValidSessionID(s) {
+			t.Errorf("%q rejected", s)
+		}
+	}
+	for _, s := range bad {
+		if ValidSessionID(s) {
+			t.Errorf("%q accepted", s)
+		}
+	}
+}

@@ -9,6 +9,8 @@ const shell = `<!doctype html><meta charset="utf-8"><body><iframe id="f" style="
 const params = new URLSearchParams(location.search);
 window.__state = [];
 window.__actions = [];
+window.__opened = [];
+window.__sessions = { sessions: [] };
 const frame = document.getElementById("f");
 frame.src = "/pages/" + params.get("page") + ".html#nonce";
 window.addEventListener("message", (e) => {
@@ -17,6 +19,8 @@ window.addEventListener("message", (e) => {
   port.onmessage = ({ data: m }) => {
     let result = null;
     if (m.method === "plugins.uiState") result = window.__shape === "entries" ? { entries: window.__state } : window.__state;
+    if (m.method === "sessions.list") result = window.__sessions;
+    if (m.method === "openSession") window.__opened.push(m.params);
     if (m.method === "action") window.__actions.push(m.params);
     port.postMessage({ id: m.id, result });
   };
