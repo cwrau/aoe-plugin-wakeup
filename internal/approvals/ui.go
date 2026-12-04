@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 )
 
 const summaryRunes = 240
@@ -222,7 +223,7 @@ func SessionBadge(items []Request) map[string]any {
 		more = ", …"
 	}
 	return map[string]any{
-		"text": text, "icon": "shield", "tone": "warn", "href": PagePath,
+		"text": text, "icon": "shield", "tone": "warn", "href": page.SessionLink(items[0].Requester),
 		"tooltip": clip("Waiting: "+strings.Join(lines, " | ")+more, 240),
 	}
 }

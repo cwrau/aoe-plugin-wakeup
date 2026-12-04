@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
+
+	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 )
 
 const (
@@ -84,4 +86,13 @@ func (h *Hub) combined() ([]byte, string) {
 		key += "truncated"
 	}
 	return body, key
+}
+
+const LinkPrefix = "session."
+
+func SessionLink(session string) string {
+	if !model.ValidSessionID(session) {
+		return Path
+	}
+	return Path + "?link=" + LinkPrefix + session
 }

@@ -129,3 +129,19 @@ func TestPublishedPaneLinksOnlySessionsThatAreListedAndNotTrashed(t *testing.T) 
 }
 
 var _ = context.Background
+
+func TestSessionBadgeOpensThePageFilteredToItsSessionAndTheChipDoesNot(t *testing.T) {
+	b := SessionBadge([]Request{req("a", "m")})
+	if b["href"] != PagePath+"?link=session.req" {
+		t.Fatalf("%v", b["href"])
+	}
+	bad := req("a", "m")
+	bad.Requester = "x&y"
+	if SessionBadge([]Request{bad})["href"] != PagePath {
+		t.Fatal("unvalidated id in a badge link")
+	}
+	chip, _ := HeaderBadge(2)
+	if chip["href"] != PagePath {
+		t.Fatalf("%v", chip["href"])
+	}
+}

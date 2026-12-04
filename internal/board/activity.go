@@ -48,12 +48,12 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-func (a SessionActivity) Badge() map[string]any {
+func (a SessionActivity) Badge(session string) map[string]any {
 	tip := fmt.Sprintf("%d pending %s", a.Total, plural(a.Total, "wakeup", "wakeups"))
 	if a.Deferred > 0 {
 		tip += fmt.Sprintf(", %d deferred (waiting on conditions)", a.Deferred)
 	}
-	return map[string]any{"text": fmt.Sprint(a.Total), "icon": activityIcon, "tone": "neutral", "href": PagePath, "tooltip": tip}
+	return map[string]any{"text": fmt.Sprint(a.Total), "icon": activityIcon, "tone": "neutral", "href": page.SessionLink(session), "tooltip": tip}
 }
 
 func (a SessionActivity) Values() []string {
@@ -102,7 +102,7 @@ func (s *Service) pushActivity(ctx context.Context, records []model.Record, list
 		if s.chips[session] == cmp {
 			continue
 		}
-		ok := s.state(ctx, "ui.state.set", map[string]any{"slot": slotBadge, "id": ActivityID, "session_id": session, "payload": a.Badge()})
+		ok := s.state(ctx, "ui.state.set", map[string]any{"slot": slotBadge, "id": ActivityID, "session_id": session, "payload": a.Badge(session)})
 		ok = s.state(ctx, "ui.state.set", map[string]any{"slot": slotColumn, "id": ActivityID, "session_id": session, "payload": map[string]any{"text": "", "filter_values": a.Values()}}) && ok
 		if ok {
 			s.chips[session] = cmp

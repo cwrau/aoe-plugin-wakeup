@@ -11,8 +11,9 @@ pre{margin:8px 14px;padding:10px;background:var(--bg);border:1px solid var(--lin
 button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
 button.primary{background:var(--ok);color:#000;border-color:var(--ok)}button.danger{border-color:var(--bad);color:var(--bad)}
 input{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
-.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}a.session{color:var(--ok);text-decoration:underline;cursor:pointer}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
-</style></head><body><main id="root"></main><script>
+.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}#bar{display:flex;gap:8px;margin:0 0 12px}#bar .filter{flex:1}.hidden{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:8px 14px;margin:0 0 12px}.hidden.warn{border-color:var(--warn)}
+a.session{color:var(--ok);text-decoration:underline;cursor:pointer}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
+</style></head><body><main><div id="bar"></div><div id="root"></div></main><script>
 let next = 0;
 const pending = new Map();
 const { port1, port2 } = new MessageChannel();
@@ -61,15 +62,55 @@ function el(tag, cls, text) {
   return e;
 }
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+const LINK_PREFIX = "session.";
 let sessions = new Map();
+let meta = new Map();
+const str = (v) => (typeof v === "string" ? v : "");
+function sessionText(s) {
+  const parts = [s.id, str(s.title), str(s.project_path)];
+  if (s.worktree && typeof s.worktree === "object") parts.push(str(s.worktree.branch), str(s.worktree.main_repo_path));
+  if (Array.isArray(s.workspace_repos)) for (const r of s.workspace_repos) if (r && typeof r === "object") parts.push(str(r.source_path), str(r.branch), str(r.worktree_path));
+  return parts.join("\n").toLowerCase();
+}
 async function loadSessions() {
   try {
     const res = await call("sessions.list");
     const list = Array.isArray(res) ? res : (res && res.sessions) || [];
     const next = new Map();
-    for (const s of list) if (s && typeof s.id === "string" && SESSION_ID.test(s.id) && !s.trashed) next.set(s.id, true);
+    const texts = new Map();
+    for (const s of list) {
+      if (!s || typeof s.id !== "string" || !SESSION_ID.test(s.id)) continue;
+      texts.set(s.id, sessionText(s));
+      if (!s.trashed) next.set(s.id, true);
+    }
     sessions = next;
-  } catch (e) { sessions = new Map(); }
+    meta = texts;
+  } catch (e) { sessions = new Map(); meta = new Map(); }
+}
+let filterText = "";
+function terms() { return filterText.toLowerCase().split(/\s+/).filter(Boolean); }
+function matches(ids) {
+  const want = terms();
+  if (!want.length) return true;
+  const hay = ids.filter((i) => typeof i === "string" && i).map((i) => (meta.get(i) || "") + "\n" + i.toLowerCase()).join("\n");
+  return want.every((t) => hay.includes(t));
+}
+const filterInput = el("input", "filter");
+filterInput.type = "search";
+filterInput.maxLength = 200;
+filterInput.placeholder = "Filter by session, name, project, worktree or branch";
+filterInput.setAttribute("aria-label", "Filter");
+function setFilter(text) {
+  filterText = text;
+  if (filterInput.value !== text) filterInput.value = text;
+  render();
+}
+filterInput.addEventListener("input", () => { filterText = filterInput.value; render(); });
+function applyLink(link) {
+  if (typeof link !== "string" || !link) return;
+  if (link.startsWith(LINK_PREFIX) && SESSION_ID.test(link.slice(LINK_PREFIX.length))) { focus = null; setFilter(link.slice(LINK_PREFIX.length)); return; }
+  focus = link;
+  render();
 }
 function fill(node, text, sessionId) {
   if (!sessionId || !SESSION_ID.test(sessionId) || !sessions.has(sessionId)) { node.textContent = visible(text); return node; }
@@ -157,24 +198,30 @@ function renderApprovals(root, a) {
     banner.setAttribute("role", "alert");
     root.appendChild(banner);
   }
+  const shown = a.pending.filter((p) => matches(approvalSessions(p)));
   if (!a.pending.length) root.appendChild(el("div", "empty", "Nothing waits for you."));
-  for (const p of a.pending) root.appendChild(renderCard(p));
+  else if (!shown.length) root.appendChild(el("div", "empty", "No waiting approval matches the filter."));
+  for (const p of shown) root.appendChild(renderCard(p));
   if (a.more > 0) root.appendChild(el("p", "warn", a.more + " more waiting; decide the shown ones first."));
 }
 function renderWakeups(root, w, truncated) {
   root.appendChild(el("h2", "", "Pending wakeups"));
   if (truncated) { root.appendChild(el("p", "warn", "The wakeup list is not shown: it does not fit next to the approvals right now.")); return; }
   if (!w) { root.appendChild(el("div", "empty", "No data yet.")); return; }
+  const shown = w.items.filter((it) => matches([it.session]));
   if (!w.items.length) root.appendChild(el("div", "empty", "No pending wakeups."));
-  for (const it of w.items) root.appendChild(renderWakeup(it));
+  else if (!shown.length) root.appendChild(el("div", "empty", "No pending wakeup matches the filter."));
+  for (const it of shown) root.appendChild(renderWakeup(it));
   if (w.more > 0) root.appendChild(el("p", "warn", w.more + " more not shown."));
 }
 function renderHistory(root, a) {
   root.appendChild(el("h2", "", "Recent decisions"));
   for (const d of a.history) {
+    if (!matches([d.requester, d.target])) continue;
     const r = el("div", "row");
     r.appendChild(el("span", "k", whenText(d.at) + " " + d.outcome));
     r.appendChild(el("span", "v", d.summary + (d.reason ? " (" + d.reason + ")" : "")));
+    root.appendChild(r);
     if (d.requesterSession || d.targetSession) {
       const s = el("div", "row");
       s.appendChild(el("span", "k", "sessions"));
@@ -185,8 +232,26 @@ function renderHistory(root, a) {
       s.appendChild(v);
       root.appendChild(s);
     }
-    root.appendChild(r);
   }
+}
+function approvalSessions(p) {
+  return [p.requester, p.target, ...p.facts.map((f) => f.session)];
+}
+function hiddenCounts(a, w) {
+  let approvals = 0, items = 0;
+  for (const p of a.pending) if (!matches(approvalSessions(p))) approvals++;
+  if (w) for (const it of w.items) if (!matches([it.session])) items++;
+  for (const d of a.history) if (!matches([d.requester, d.target])) items++;
+  return { approvals, items };
+}
+function renderHidden(root, a, w) {
+  const h = hiddenCounts(a, w);
+  const n = h.approvals || h.items;
+  if (!n) return;
+  const bar = el("div", h.approvals ? "hidden warn" : "hidden", n + (h.approvals ? " waiting approvals" : " items") + " hidden by the filter");
+  bar.setAttribute("role", "status");
+  bar.appendChild(button("Show all", "", () => setFilter("")));
+  root.appendChild(bar);
 }
 function render() {
   const root = document.getElementById("root");
@@ -194,6 +259,7 @@ function render() {
   root.appendChild(el("h1", "", "Wakeups"));
   if (!state) { root.appendChild(el("div", "empty", "No data yet.")); return; }
   const a = state.approvals || { pending: [], more: 0, history: [] };
+  renderHidden(root, a, state.wakeups);
   renderApprovals(root, a);
   renderWakeups(root, state.wakeups, state.truncated === "wakeups");
   renderHistory(root, a);
@@ -209,6 +275,10 @@ async function refresh() {
   state = next;
   render();
 }
-handlers.context = (ctx) => { if (ctx && ctx.link) { focus = ctx.link; render(); } };
+handlers.context = (ctx) => applyLink(ctx && ctx.link);
+handlers.link = (m) => applyLink(m && m.link);
+const bar = document.getElementById("bar");
+bar.appendChild(filterInput);
+bar.appendChild(button("Clear filter", "", () => setFilter("")));
 request({ method: "ready", params: { nonce: location.hash.slice(1) } }, (m) => parent.postMessage(m, "*", [port2])).then(() => { refresh(); setInterval(refresh, 2000); });
 </script></body></html>

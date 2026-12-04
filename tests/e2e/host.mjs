@@ -29,6 +29,7 @@ window.addEventListener("message", (e) => {
 });
 window.__setState = (entries) => { window.__state = entries; };
 window.__context = (ctx) => window.__port.postMessage({ event: "context", data: ctx });
+window.__link = (link) => window.__port.postMessage({ event: "link", data: { link } });
 </script></body>`;
 
 export function start() {

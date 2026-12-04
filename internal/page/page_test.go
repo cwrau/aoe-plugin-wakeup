@@ -58,3 +58,20 @@ func TestBudgetsLeaveRoomForTheEnvelope(t *testing.T) {
 		t.Fatal("budgets exceed the cap")
 	}
 }
+
+func TestSessionLinkFiltersToAValidSessionOnly(t *testing.T) {
+	good := map[string]string{"abc": Path + "?link=session.abc", "a.b-c_1": Path + "?link=session.a.b-c_1"}
+	for id, want := range good {
+		if got := SessionLink(id); got != want {
+			t.Errorf("%q -> %q", id, got)
+		}
+	}
+	for _, id := range []string{"", "a b", "../x", "a?b=1", "a&link=x", "a#x", "é", "-a", strings.Repeat("a", 121)} {
+		if got := SessionLink(id); got != Path {
+			t.Errorf("%q -> %q", id, got)
+		}
+	}
+	if n := len(SessionLink(strings.Repeat("a", 120))) - len(Path) - len("?link="); n > 128 {
+		t.Errorf("link value %d chars", n)
+	}
+}

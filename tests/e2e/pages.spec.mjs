@@ -291,3 +291,116 @@ test("sessions: a session trashed after render stops opening on click", async ({
   await expect(f.locator("a.session")).toHaveCount(0);
   expect(await page.evaluate(() => window.__opened)).toEqual([]);
 });
+
+const meta = {
+  sessions: [
+    { id: "req", title: "Alpha builder", project_path: "/work/alpha-proj", worktree: { branch: "feat/alpha-x", main_repo_path: "/repos/alpha-main" } },
+    { id: "tgt", title: "Beta runner", project_path: "/work/beta-proj", workspace_repos: [{ source_path: "/src/one", branch: "multi-branch-1", worktree_path: "/wt/one" }, { source_path: "/src/two", branch: "multi-branch-2", worktree_path: "/wt/two" }] },
+    { id: "other", title: "Gamma", project_path: "/work/gamma" },
+    { id: "other2", title: "Delta", project_path: "/work/delta" },
+  ],
+};
+
+const forSessions = (id, requester, target) => {
+  const item = approval(id, "msg " + id);
+  item.requester = requester;
+  item.target = target;
+  item.facts = [{ key: "requested by", value: requester, session: requester }, { key: "target session", value: target, session: target }];
+  return item;
+};
+
+const twoApprovals = () => approvalsState({ pending: [forSessions("aa11", "req", "tgt"), forSessions("bb22", "other", "other2")] });
+
+test("filter: a session link value fills the field and hides the rest with a visible count", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  await expect(f.locator(".card")).toHaveCount(2);
+  await page.evaluate(() => window.__context({ link: "session.req" }));
+  await expect(f.getByLabel("Filter")).toHaveValue("req");
+  await expect(f.locator(".card")).toHaveCount(1);
+  await expect(f.getByRole("status")).toHaveText(/1 waiting approvals hidden by the filter/);
+  await f.getByRole("button", { name: "Show all" }).click();
+  await expect(f.getByLabel("Filter")).toHaveValue("");
+  await expect(f.locator(".card")).toHaveCount(2);
+  await expect(f.getByRole("status")).toHaveCount(0);
+});
+
+test("filter: an approval id link still focuses the card and leaves the field empty", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  await page.evaluate(() => window.__context({ link: "bb22" }));
+  await expect(f.getByLabel("Filter")).toHaveValue("");
+  await expect(f.locator(".card").nth(1)).toHaveCSS("outline-style", "solid");
+  await expect(f.locator(".card")).toHaveCount(2);
+});
+
+test("filter: later link pushes update the field, an invalid one is only a focus value", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  await page.evaluate(() => window.__link("session.other"));
+  await expect(f.getByLabel("Filter")).toHaveValue("other");
+  await page.evaluate(() => window.__link("session.bad id"));
+  await page.evaluate(() => window.__link(null));
+  await expect(f.getByLabel("Filter")).toHaveValue("other");
+});
+
+for (const [term, shown] of [
+  ["req", ["aa11"]], ["alpha builder", ["aa11"]], ["ALPHA", ["aa11"]], ["alpha-proj", ["aa11"]], ["feat/alpha-x", ["aa11"]], ["alpha-main", ["aa11"]],
+  ["beta-proj", ["aa11"]], ["multi-branch-2", ["aa11"]], ["/wt/one", ["aa11"]], ["/src/two", ["aa11"]],
+  ["delta", ["bb22"]], ["alpha delta", []], ["gamma", ["bb22"]],
+]) {
+  test(`filter: "${term}" matches ${JSON.stringify(shown)} over id, title, project, worktree, branch and workspace repos`, async ({ page }) => {
+    const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+    await f.getByLabel("Filter").fill(term);
+    await expect(f.locator(".card .head")).toHaveCount(shown.length);
+    for (const id of shown) await expect(f.locator(".card .head", { hasText: "msg " + id })).toHaveCount(1);
+  });
+}
+
+test("filter: text is matched literally, markup and regex characters do nothing", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  for (const term of [".*", "(", "[a-z]+", "\\", "a|b", "<img src=x onerror=window.__pwned=1>"]) {
+    await f.getByLabel("Filter").fill(term);
+    await expect(f.locator(".card")).toHaveCount(0);
+    await expect(f.getByRole("status")).toContainText("2 waiting approvals hidden by the filter");
+  }
+  await expect(f.locator("img")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+});
+
+test("filter: filtering sends nothing and keeps arming and confirming as they were", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  await f.locator(".card", { hasText: "msg aa11" }).getByRole("button", { name: "Approve…" }).click();
+  await f.getByLabel("Filter").fill("delta");
+  await expect(f.getByRole("button", { name: "Confirm approve" })).toHaveCount(0);
+  await f.getByLabel("Filter").fill("");
+  await expect(f.getByRole("button", { name: "Confirm approve" })).toHaveCount(1);
+  await f.locator(".card", { hasText: "msg bb22" }).getByRole("button", { name: "Approve…" }).click();
+  await f.getByRole("button", { name: "Confirm approve" }).last().click();
+  await expect.poll(() => page.evaluate(() => window.__actions)).toEqual([{ method: "approval.approve", params: { id: "bb22", confirmed: true } }]);
+});
+
+test("filter: wakeups and decisions are filtered and counted as items", async ({ page }) => {
+  const wk = wakeupsState();
+  wk.items.push({ ...wk.items[0], id: "20261029-100000-zzzz", session: "other", message: "second" });
+  wk.items[0].session = "req";
+  const history = [{ id: "h1", requester: "req", target: "tgt", summary: "decided one", outcome: "approved", reason: "", at: "2026-10-29T11:00:00Z" }, { id: "h2", requester: "other", target: "other2", summary: "decided two", outcome: "denied", reason: "", at: "2026-10-29T11:01:00Z" }];
+  const f = await open(page, combined(approvalsState({ pending: [], history }), wk), meta);
+  await f.getByLabel("Filter").fill("alpha");
+  await expect(f.locator(".card")).toHaveCount(1);
+  await expect(f.getByText("decided one")).toBeVisible();
+  await expect(f.getByText("decided two")).toHaveCount(0);
+  await expect(f.getByRole("status")).toHaveText(/2 items hidden by the filter/);
+});
+
+test("filter: the typed text survives a state refresh", async ({ page }) => {
+  const f = await open(page, combined(twoApprovals(), noWakeups), meta);
+  await f.getByLabel("Filter").fill("req");
+  await page.evaluate((e) => window.__setState(e), combined(approvalsState({ pending: [forSessions("cc33", "req", "tgt")] }), noWakeups));
+  await expect(f.locator(".card .head", { hasText: "msg cc33" })).toBeVisible({ timeout: 5000 });
+  await expect(f.getByLabel("Filter")).toHaveValue("req");
+});
+
+test("filter: an unknown session still matches by its id text", async ({ page }) => {
+  const f = await open(page, combined(approvalsState({ pending: [forSessions("dd44", "ghost-1", "tgt")] }), noWakeups), meta);
+  await f.getByLabel("Filter").fill("ghost");
+  await expect(f.locator(".card")).toHaveCount(1);
+  await expect(f.getByLabel("Filter")).toHaveAttribute("placeholder", "Filter by session, name, project, worktree or branch");
+});

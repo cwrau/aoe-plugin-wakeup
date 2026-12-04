@@ -49,11 +49,11 @@ func TestActivityCountsPerSession(t *testing.T) {
 
 func TestActivityBadgeAndValues(t *testing.T) {
 	a := SessionActivity{Total: 3, Deferred: 1, Recurring: 1, Once: 2}
-	b := a.Badge()
-	if b["text"] != "3" || b["icon"] != "clock" || b["tone"] != "neutral" || b["href"] != PagePath || !strings.Contains(b["tooltip"].(string), "3 pending wakeups, 1 deferred") {
+	b := a.Badge("s1")
+	if b["text"] != "3" || b["icon"] != "clock" || b["tone"] != "neutral" || b["href"] != PagePath+"?link=session.s1" || !strings.Contains(b["tooltip"].(string), "3 pending wakeups, 1 deferred") {
 		t.Fatalf("%v", b)
 	}
-	one := SessionActivity{Total: 1, Once: 1}.Badge()
+	one := SessionActivity{Total: 1, Once: 1}.Badge("s1")
 	if !strings.Contains(one["tooltip"].(string), "1 pending wakeup") || strings.Contains(one["tooltip"].(string), "deferred") {
 		t.Fatalf("%v", one)
 	}
@@ -126,5 +126,14 @@ func TestChangeRepushesOnlyChangedSession(t *testing.T) {
 	}
 	if len(sets) != 1 || !strings.Contains(sets[0], `"session_id":"s2"`) || !strings.Contains(sets[0], `"text":"2"`) {
 		t.Fatalf("%v", sets)
+	}
+}
+
+func TestActivityBadgeOpensTheFilteredPage(t *testing.T) {
+	if h := (SessionActivity{Total: 1, Once: 1}).Badge("s1")["href"]; h != PagePath+"?link=session.s1" {
+		t.Fatalf("%v", h)
+	}
+	if h := (SessionActivity{Total: 1, Once: 1}).Badge("bad id")["href"]; h != PagePath {
+		t.Fatalf("%v", h)
 	}
 }
