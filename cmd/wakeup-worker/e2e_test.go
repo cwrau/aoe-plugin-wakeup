@@ -245,6 +245,30 @@ func TestServersAndToolsAreOffered(t *testing.T) {
 	}
 }
 
+func TestServersListIsSideEffectFree(t *testing.T) {
+	dir := t.TempDir()
+	h := startWorker(t, dir, sessionsJSON)
+	for name, params := range map[string]map[string]any{
+		"no session": {"agent": "claude", "sandboxed": false, "profile": "default", "cwd": "/work"},
+		"session":    {"agent": "claude", "sandboxed": true, "profile": "default", "cwd": "/work", "session_id": "me"},
+	} {
+		var servers []map[string]any
+		if err := json.Unmarshal(h.request("mcp.servers.list", params), &servers); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(servers) != 1 || servers[0]["name"] != "wakeup" || servers[0]["prefix"] != false {
+			t.Fatalf("%s: %v", name, servers)
+		}
+	}
+	if n := len(recordFiles(t, dir)); n != 0 {
+		t.Fatalf("records written: %d", n)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Fatalf("state written: %v", entries)
+	}
+}
+
 func TestDaemonTokenCallIsRefused(t *testing.T) {
 	h := startWorker(t, t.TempDir(), sessionsJSON)
 	text, isErr := h.tool(nil, "list", map[string]any{})

@@ -58,6 +58,9 @@ func wire(conn *jsonrpc.Conn, o Options) *App {
 	conn.Handle("mcp.session.servers", func(context.Context, json.RawMessage) (any, error) {
 		return mcp.Servers(), nil
 	})
+	conn.Handle("mcp.servers.list", func(context.Context, json.RawMessage) (any, error) {
+		return mcp.Servers(), nil
+	})
 	conn.Handle("mcp.tools.list", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		if err := a.wait(ctx); err != nil {
 			return nil, err
