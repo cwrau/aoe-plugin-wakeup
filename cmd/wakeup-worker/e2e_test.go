@@ -68,12 +68,6 @@ func (h *hostSim) messagesTo(session string) []string {
 	return out
 }
 
-func (h *hostSim) setSessions(s string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.sessions = s
-}
-
 func (h *hostSim) setOutcome(o string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -94,6 +88,9 @@ func (h *hostSim) answer(env map[string]json.RawMessage) (any, map[string]any) {
 	h.record(method, params)
 	switch method {
 	case "config.get":
+		if params["key"] == "notify_command" {
+			return map[string]any{"value": ""}, nil
+		}
 		return map[string]any{"value": nil}, nil
 	case "sessions.list":
 		h.mu.Lock()
@@ -351,6 +348,17 @@ func TestWakeupSurvivesWorkerRestartAndOverdueOnesFireAtStart(t *testing.T) {
 
 func TestGoneSessionCancelsAtFireTime(t *testing.T) {
 	dir := t.TempDir()
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "pushed")
+	if err := os.WriteFile(filepath.Join(bin, "agent-notification"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		if _, err := os.Stat(marker); err == nil {
+			t.Error("the test ran the real push command")
+		}
+	})
 	h := startWorker(t, dir, sessionsJSON)
 	_ = os.MkdirAll(filepath.Join(dir, "aoe-plugin-wakeup", "records"), 0o700)
 	h.stop()
