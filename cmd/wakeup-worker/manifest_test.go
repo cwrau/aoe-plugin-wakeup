@@ -27,3 +27,21 @@ func TestManifestRegistersOnePageForWakeupsAndApprovals(t *testing.T) {
 		t.Error("pages/approvals.html still exists")
 	}
 }
+
+func TestManifestAsksThroughTheHostPromptAndDropsTheApprovalUI(t *testing.T) {
+	raw, err := os.ReadFile("../../aoe-plugin.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	toml := string(raw)
+	for _, want := range []string{"api_version = 39", `"mcp.confirm"`, `"mcp.serve"`} {
+		if !strings.Contains(toml, want) {
+			t.Errorf("manifest lacks %s", want)
+		}
+	}
+	for _, gone := range []string{`slot = "header-start"`, `slot = "pane"`, `id = "approval"`, "approval in the AoE UI"} {
+		if strings.Contains(toml, gone) {
+			t.Errorf("manifest still has %s", gone)
+		}
+	}
+}

@@ -107,18 +107,8 @@ func wire(conn *jsonrpc.Conn, o Options) *App {
 				deferred++
 			}
 		}
-		return map[string]int{"pending_wakeups": len(recs), "deferred": deferred, "pending_approvals": len(a.appr.Pending())}, nil
+		return map[string]int{"pending_wakeups": len(recs), "deferred": deferred}, nil
 	})
-	for _, m := range []string{approvals.MethodArm, approvals.MethodDisarm, approvals.MethodApprove, approvals.MethodDeny, approvals.MethodRefresh} {
-		conn.OnNotifyOrdered(m, func(p json.RawMessage) {
-			select {
-			case <-a.ready:
-				a.appr.Enqueue(m, p)
-			default:
-				o.Logger.Warn("dropped an approval action: worker still starting", "method", m)
-			}
-		})
-	}
 	for _, m := range []string{board.MethodCancel, board.MethodRefresh} {
 		conn.OnNotify(m, func(p json.RawMessage) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -174,7 +164,6 @@ func (a *App) Run(ctx context.Context) {
 	}
 	close(a.ready)
 	a.appr.Start(ctx)
-	go a.appr.Run(ctx)
 	go a.board.Run(ctx)
 	if !o.NoUnitWatch {
 		dial := o.DialBus

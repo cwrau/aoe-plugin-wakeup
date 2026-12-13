@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
@@ -12,40 +11,12 @@ import (
 )
 
 const (
-	PluginID = "io.cwrau.wakeup"
-	PageID   = page.ID
-	PagePath = page.Path
-
-	SlotHeader = "header-start"
-	HeaderID   = "pending"
-	SlotBadge  = "row-badge"
-	BadgeID    = "approval"
-	SlotPane   = "pane"
-	PaneID     = "approvals"
-	SlotPage   = "page"
-)
-
-const (
-	MethodArm     = "approval.arm"
-	MethodDisarm  = "approval.disarm"
-	MethodApprove = "approval.approve"
-	MethodDeny    = "approval.deny"
-	MethodRefresh = "approval.refresh"
-)
-
-const (
-	MaxPending      = 12
-	MaxPerRequester = 4
 	MaxMessageBytes = 4096
-	RequestTTL      = 24 * time.Hour
-	armTTL          = 30 * time.Second
+	MaxPayloadBytes = 16 << 10
 	maxHistory      = 50
 	maxReasonRunes  = 200
-	payloadBudget   = page.ApprovalsBudget
-	OriginDashboard = "dashboard"
+	decisionsBudget = page.DecisionsBudget
 )
-
-var ErrTooManyPending = errors.New("too many approval requests are waiting; ask the user to decide the pending ones first")
 
 type Op string
 
@@ -73,13 +44,11 @@ type Payload struct {
 }
 
 type Request struct {
-	ID          string    `json:"id"`
-	Op          Op        `json:"op"`
-	Requester   string    `json:"requester"`
-	Target      string    `json:"target"`
-	Payload     Payload   `json:"payload"`
-	RequestedAt time.Time `json:"requested_at"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	ID        string  `json:"id"`
+	Op        Op      `json:"op"`
+	Requester string  `json:"requester"`
+	Target    string  `json:"target"`
+	Payload   Payload `json:"payload"`
 }
 
 type Decision struct {
@@ -94,12 +63,6 @@ type Decision struct {
 }
 
 type Fact struct{ Key, Value string }
-
-const (
-	MaxPayloadBytes   = 16 << 10
-	denyCooldown      = 2 * time.Minute
-	maxSubmitsPerHour = 10
-)
 
 type Snapshot struct {
 	Session  string   `json:"session"`

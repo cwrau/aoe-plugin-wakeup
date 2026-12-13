@@ -33,6 +33,8 @@ type hostSim struct {
 	pending  map[string]chan json.RawMessage
 	sessions string
 	sendErr  string
+	outcome  string
+	confErr  string
 	cancel   context.CancelFunc
 	done     chan struct{}
 	stateDir string
@@ -72,6 +74,18 @@ func (h *hostSim) setSessions(s string) {
 	h.sessions = s
 }
 
+func (h *hostSim) setOutcome(o string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.outcome = o
+}
+
+func (h *hostSim) setConfirmError(kind string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.confErr = kind
+}
+
 func (h *hostSim) answer(env map[string]json.RawMessage) (any, map[string]any) {
 	var params map[string]any
 	_ = json.Unmarshal(env["params"], &params)
@@ -92,6 +106,17 @@ func (h *hostSim) answer(env map[string]json.RawMessage) (any, map[string]any) {
 			return nil, map[string]any{"code": -32000, "message": "failed", "data": map[string]any{"kind": h.sendErr}}
 		}
 		return map[string]any{"disposition": "sent", "revived": false}, nil
+	case "mcp.call.confirm":
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.confErr != "" {
+			return nil, map[string]any{"code": -32000, "message": "refused", "data": map[string]any{"kind": h.confErr}}
+		}
+		outcome := h.outcome
+		if outcome == "" {
+			outcome = "accepted"
+		}
+		return map[string]any{"prompt_id": "1", "outcome": outcome}, nil
 	}
 	return map[string]any{}, nil
 }
@@ -343,41 +368,29 @@ func TestGoneSessionCancelsAtFireTime(t *testing.T) {
 	}
 }
 
-func approvalID(t *testing.T, h *hostSim) string {
-	t.Helper()
-	eventually(t, "approval toast", 5*time.Second, func() bool { return len(h.calls("ui.notify")) >= 1 })
-	link := h.calls("ui.notify")[0].Params["link"].(map[string]any)
-	return link["value"].(string)
-}
-
-func TestCrossSessionAddWaitsForDashboardApprovalThenMessagesRequester(t *testing.T) {
+func TestCrossSessionAddAsksTheUserInsideTheCallAndSchedulesOnAllow(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
 	text, isErr := h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "please check the thing", "session": "other"})
-	if isErr || !strings.Contains(text, "approval id") {
+	if isErr || !strings.HasPrefix(text, "Approved by the user: scheduled ") {
 		t.Fatalf("%q", text)
 	}
-	if len(recordFiles(t, dir)) != 0 {
-		t.Fatal("scheduled before approval")
+	asks := h.calls("mcp.call.confirm")
+	if len(asks) != 1 {
+		t.Fatalf("%d prompts", len(asks))
 	}
-	id := approvalID(t, h)
-	toast := h.calls("ui.notify")[0].Params
-	if toast["session_id"] != "me" || !strings.Contains(toast["body"].(string), "please check the thing") {
-		t.Fatalf("%v", toast)
+	p := asks[0].Params
+	if p["request_id"] != fmt.Sprintf("h-%d", h.nextID.Load()) || p["session_id"] != nil {
+		t.Fatalf("prompt not bound to the tool call: %v", p)
 	}
-
-	for _, origin := range []string{"socket", "token"} {
-		h.notify("approval.approve", map[string]any{"id": id, "confirmed": true, "origin": origin})
+	if v, _ := p["verbatim"].(map[string]any); v["text"] != "please check the thing" {
+		t.Fatalf("%v", p)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if len(recordFiles(t, dir)) != 0 || len(h.messagesTo("me")) != 0 {
-		t.Fatal("decided by a non-dashboard origin")
+	if s, _ := p["sessions"].([]any); len(s) != 1 || s[0].(map[string]any)["session_id"] != "other" {
+		t.Fatalf("%v", p["sessions"])
 	}
-
-	h.notify("approval.approve", map[string]any{"id": id, "confirmed": true, "origin": "dashboard"})
-	eventually(t, "decision message", 5*time.Second, func() bool { return len(h.messagesTo("me")) == 1 })
-	if m := h.messagesTo("me")[0]; !strings.HasPrefix(m, "[aoe-wakeup approval "+id+"] Approved: scheduled ") {
-		t.Fatalf("%q", m)
+	if len(h.calls("ui.notify")) != 0 || len(h.messagesTo("me")) != 0 {
+		t.Fatal("old toast or decision message still sent")
 	}
 	files := recordFiles(t, dir)
 	if len(files) != 1 {
@@ -397,39 +410,59 @@ func TestCrossSessionAddWaitsForDashboardApprovalThenMessagesRequester(t *testin
 	}
 }
 
-func TestDenyMessagesRequesterAndSchedulesNothing(t *testing.T) {
+func TestDenyAppliesNothingAndTellsTheCallerInTheResult(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	_, _ = h.tool(sp("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly nag", "session": "other"})
-	id := approvalID(t, h)
-	h.notify("approval.deny", map[string]any{"id": id, "origin": "dashboard", "reason": "not now"})
-	eventually(t, "decision message", 5*time.Second, func() bool { return len(h.messagesTo("me")) == 1 })
-	if m := h.messagesTo("me")[0]; !strings.Contains(m, "Denied by the user: not now") {
-		t.Fatalf("%q", m)
+	h.setOutcome("denied")
+	text, isErr := h.tool(sp("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly nag", "session": "other"})
+	if !isErr || !strings.Contains(text, "Denied by the user") {
+		t.Fatalf("%q", text)
 	}
 	if len(recordFiles(t, dir)) != 0 {
 		t.Fatal("scheduled despite denial")
 	}
-}
-
-func TestPendingApprovalSurvivesRestart(t *testing.T) {
-	dir := t.TempDir()
-	h1 := startWorker(t, dir, sessionsJSON)
-	_, _ = h1.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "kept across restart", "session": "other"})
-	id := approvalID(t, h1)
-	h1.stop()
-
-	h2 := startWorker(t, dir, sessionsJSON)
-	eventually(t, "page state with the pending request", 5*time.Second, func() bool {
-		for _, c := range h2.calls("ui.state.set") {
-			if c.Params["slot"] == "page" && c.Params["id"] == "wakeups" && strings.Contains(fmt.Sprint(c.Params["payload"]), "kept across restart") {
+	eventually(t, "decision on the page", 5*time.Second, func() bool {
+		for _, c := range h.calls("ui.state.set") {
+			if c.Params["slot"] == "page" && strings.Contains(fmt.Sprint(c.Params["payload"]), "denied") {
 				return true
 			}
 		}
 		return false
 	})
-	h2.notify("approval.approve", map[string]any{"id": id, "confirmed": true, "origin": "dashboard"})
-	eventually(t, "decision message", 5*time.Second, func() bool { return len(h2.messagesTo("me")) == 1 })
+}
+
+func TestHostWithoutPromptsRefusesAndSchedulesNothing(t *testing.T) {
+	dir := t.TempDir()
+	h := startWorker(t, dir, sessionsJSON)
+	h.setConfirmError("capability_missing")
+	text, isErr := h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "m", "session": "other"})
+	if !isErr || !strings.Contains(text, "mcp.confirm") || len(recordFiles(t, dir)) != 0 {
+		t.Fatalf("%v %q", isErr, text)
+	}
+}
+
+func TestRequestsQueuedByTheOldVersionAreDroppedWithOneMessage(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "aoe-plugin-wakeup")
+	_ = os.MkdirAll(root, 0o700)
+	old := `{"pending":[{"id":"ab12","op":"add","requester":"me","target":"other","payload":{"message":"queued before the update","calendar":"Mon 09:00"}}],"history":[]}`
+	if err := os.WriteFile(filepath.Join(root, "approvals.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startWorker(t, dir, sessionsJSON)
+	eventually(t, "drop message", 5*time.Second, func() bool { return len(h.messagesTo("me")) == 1 })
+	if m := h.messagesTo("me")[0]; !strings.Contains(m, "ab12") || !strings.Contains(m, "ask again") {
+		t.Fatalf("%q", m)
+	}
+	if len(recordFiles(t, dir)) != 0 {
+		t.Fatal("an old request was applied")
+	}
+	h.stop()
+	h2 := startWorker(t, dir, sessionsJSON)
+	h2.tool(sp("me"), "list", map[string]any{})
+	if len(h2.messagesTo("me")) != 0 {
+		t.Fatal("told twice")
+	}
 }
 
 func TestPageCancelNeedsDashboardOrigin(t *testing.T) {

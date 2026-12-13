@@ -21,40 +21,43 @@ func (r *rec) Call(_ context.Context, method string, params any) (json.RawMessag
 func TestSectionsAreMergedIntoOnePayload(t *testing.T) {
 	r := &rec{}
 	h := New(r, nil)
-	h.Set(context.Background(), SectionApproval, map[string]any{"pending": []int{1}}, "")
+	h.Set(context.Background(), SectionDecisions, map[string]any{"history": []int{1}}, "")
 	h.Set(context.Background(), SectionWakeups, map[string]any{"items": []int{2}}, "")
 	var got map[string]json.RawMessage
 	if err := json.Unmarshal(r.payloads[len(r.payloads)-1], &got); err != nil {
 		t.Fatal(err)
 	}
-	if string(got["approvals"]) != `{"pending":[1]}` || string(got["wakeups"]) != `{"items":[2]}` || string(got["version"]) != "2" {
+	if string(got["decisions"]) != `{"history":[1]}` || string(got["wakeups"]) != `{"items":[2]}` || string(got["version"]) != "3" {
 		t.Fatalf("%s", r.payloads[len(r.payloads)-1])
+	}
+	if _, old := got["approvals"]; old {
+		t.Fatal("the old approvals section is still sent")
 	}
 }
 
 func TestUnchangedSectionIsNotPushedAgain(t *testing.T) {
 	r := &rec{}
 	h := New(r, nil)
-	h.Set(context.Background(), SectionApproval, map[string]any{"now": "1", "n": 1}, "n1")
-	h.Set(context.Background(), SectionApproval, map[string]any{"now": "2", "n": 1}, "n1")
+	h.Set(context.Background(), SectionDecisions, map[string]any{"now": "1", "n": 1}, "n1")
+	h.Set(context.Background(), SectionDecisions, map[string]any{"now": "2", "n": 1}, "n1")
 	if len(r.payloads) != 1 {
 		t.Fatalf("pushed %d times", len(r.payloads))
 	}
 }
 
-func TestOversizeWakeupsAreDroppedNeverApprovals(t *testing.T) {
+func TestOversizeWakeupsAreDroppedWithANotice(t *testing.T) {
 	r := &rec{}
 	h := New(r, nil)
-	h.Set(context.Background(), SectionApproval, map[string]any{"pending": "approval-marker"}, "")
+	h.Set(context.Background(), SectionDecisions, map[string]any{"history": "decision-marker"}, "")
 	h.Set(context.Background(), SectionWakeups, map[string]any{"items": strings.Repeat("x", Cap)}, "")
 	last := string(r.payloads[len(r.payloads)-1])
-	if len(last) > Cap || !strings.Contains(last, "approval-marker") || strings.Contains(last, "xxxx") || !strings.Contains(last, `"truncated":"wakeups"`) {
+	if len(last) > Cap || !strings.Contains(last, "decision-marker") || strings.Contains(last, "xxxx") || !strings.Contains(last, `"truncated":"wakeups"`) {
 		t.Fatalf("%d bytes: %.200s", len(last), last)
 	}
 }
 
 func TestBudgetsLeaveRoomForTheEnvelope(t *testing.T) {
-	if ApprovalsBudget+WakeupsBudget+1024 > Cap {
+	if DecisionsBudget+WakeupsBudget+1024 > Cap {
 		t.Fatal("budgets exceed the cap")
 	}
 }

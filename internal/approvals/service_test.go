@@ -4,20 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cwrau/aoe-plugin-wakeup/internal/jsonrpc"
 )
 
 type fakeHost struct {
 	mu       sync.Mutex
 	calls    []call
-	failOn   string
 	sessions string
+	outcome  string
+	rpcErr   *jsonrpc.RPCError
+	failOn   string
 }
 
 type call struct {
@@ -35,43 +41,37 @@ func (h *fakeHost) Call(_ context.Context, method string, params any) (json.RawM
 	if h.failOn == method {
 		return nil, errors.New("host failed")
 	}
-	if method == "sessions.list" {
+	switch method {
+	case "sessions.list":
 		if h.sessions != "" {
 			return json.RawMessage(h.sessions), nil
 		}
 		return json.RawMessage(`{"sessions":[{"id":"req","title":"Requester title"},{"id":"tgt","title":"Target title"}]}`), nil
+	case ConfirmMethod:
+		if h.rpcErr != nil {
+			return nil, fmt.Errorf("%s: %w", method, h.rpcErr)
+		}
+		return json.RawMessage(fmt.Sprintf(`{"prompt_id":"17","outcome":%q}`, h.outcome)), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *fakeHost) count(method string) int {
+func (h *fakeHost) all(method string) []call {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	n := 0
+	var out []call
 	for _, c := range h.calls {
 		if c.Method == method {
-			n++
+			out = append(out, c)
 		}
 	}
-	return n
-}
-
-func (h *fakeHost) last(method string) (call, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for i := len(h.calls) - 1; i >= 0; i-- {
-		if h.calls[i].Method == method {
-			return h.calls[i], true
-		}
-	}
-	return call{}, false
+	return out
 }
 
 type fakeApplier struct {
 	mu      sync.Mutex
 	applied []Request
 	err     error
-	result  string
 }
 
 func (a *fakeApplier) Apply(_ context.Context, r Request) (string, error) {
@@ -81,7 +81,7 @@ func (a *fakeApplier) Apply(_ context.Context, r Request) (string, error) {
 	if a.err != nil {
 		return "", a.err
 	}
-	return a.result, nil
+	return "scheduled w1", nil
 }
 
 type fakeMessenger struct {
@@ -101,18 +101,16 @@ type fx struct {
 	host *fakeHost
 	app  *fakeApplier
 	msg  *fakeMessenger
-	now  time.Time
-	dir  string
+	path string
 }
 
 func newFx(t *testing.T) *fx {
 	t.Helper()
-	f := &fx{host: &fakeHost{}, app: &fakeApplier{result: "scheduled w1"}, msg: &fakeMessenger{}, now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC), dir: t.TempDir()}
+	f := &fx{host: &fakeHost{outcome: "accepted"}, app: &fakeApplier{}, msg: &fakeMessenger{}, path: filepath.Join(t.TempDir(), "approvals.json")}
 	f.svc = NewService(Config{
-		Host: f.host, Applier: f.app, Messenger: f.msg,
-		Path: filepath.Join(f.dir, "approvals.json"),
-		Now:  func() time.Time { return f.now },
-		Log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Host: f.host, Applier: f.app, Messenger: f.msg, Path: f.path,
+		Now: func() time.Time { return t0 },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err := f.svc.Load(); err != nil {
 		t.Fatal(err)
@@ -120,324 +118,13 @@ func newFx(t *testing.T) *fx {
 	return f
 }
 
-func addReq(msg string) Request {
-	return Request{Op: OpAdd, Requester: "req", Target: "tgt", Payload: Payload{Message: msg, Calendar: "Mon 09:00"}}
-}
-
-func params(id string, extra map[string]any) json.RawMessage {
-	m := map[string]any{"id": id, "origin": "dashboard"}
-	for k, v := range extra {
-		m[k] = v
-	}
-	b, _ := json.Marshal(m)
-	return b
-}
-
-func (f *fx) submit(t *testing.T, msg string) Request {
+func (f *fx) decisionsPage(t *testing.T) map[string]any {
 	t.Helper()
-	r, err := f.svc.Submit(context.Background(), addReq(msg))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func TestSubmitReturnsImmediatelyAndAppliesNothing(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "do the thing")
-	if r.ID == "" || r.ExpiresAt.IsZero() || r.Op != OpAdd {
-		t.Fatalf("%+v", r)
-	}
-	if len(f.app.applied) != 0 || len(f.msg.sent) != 0 {
-		t.Fatalf("applied=%v sent=%v", f.app.applied, f.msg.sent)
-	}
-	if f.host.count("ui.notify") != 1 {
-		t.Fatalf("toast count %d", f.host.count("ui.notify"))
-	}
-	n, _ := f.host.last("ui.notify")
-	if n.Params["session_id"] != "req" || !strings.Contains(n.Params["body"].(string), "do the thing") {
-		t.Fatalf("toast %+v", n.Params)
-	}
-	link, _ := n.Params["link"].(map[string]any)
-	if link["page"] != PageID || link["value"] != r.ID {
-		t.Fatalf("toast link %+v", n.Params["link"])
-	}
-}
-
-func TestOnlyDashboardOriginDecides(t *testing.T) {
-	for _, origin := range []string{"socket", "token", "", "Dashboard", "dashboard "} {
-		t.Run("origin="+origin, func(t *testing.T) {
-			f := newFx(t)
-			r := f.submit(t, "m")
-			f.svc.HandleAction(context.Background(), MethodDeny, params(r.ID, map[string]any{"origin": origin}))
-			f.svc.HandleAction(context.Background(), MethodArm, params(r.ID, map[string]any{"origin": origin}))
-			f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"origin": origin, "confirmed": true}))
-			if len(f.app.applied) != 0 || len(f.msg.sent) != 0 || len(f.svc.Pending()) != 1 {
-				t.Fatalf("decided by origin %q: applied=%v sent=%v pending=%d", origin, f.app.applied, f.msg.sent, len(f.svc.Pending()))
-			}
-		})
-	}
-}
-
-func TestMissingOriginFieldIsRefused(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	raw, _ := json.Marshal(map[string]any{"id": r.ID, "confirmed": true})
-	f.svc.HandleAction(context.Background(), MethodApprove, raw)
-	if len(f.app.applied) != 0 {
-		t.Fatal("approved without an origin")
-	}
-}
-
-func TestApproveNeedsArmFirstUnlessConfirmedFlag(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, nil))
-	if len(f.app.applied) != 0 {
-		t.Fatal("approved without arming")
-	}
-	f.svc.HandleAction(context.Background(), MethodArm, params(r.ID, nil))
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, nil))
-	if len(f.app.applied) != 1 {
-		t.Fatalf("applied %d", len(f.app.applied))
-	}
-}
-
-func TestArmExpires(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodArm, params(r.ID, nil))
-	f.now = f.now.Add(31 * time.Second)
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, nil))
-	if len(f.app.applied) != 0 {
-		t.Fatal("stale arm accepted")
-	}
-}
-
-func TestApproveAppliesExactlyTheStoredRequestAndMessagesRequester(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "the exact message")
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"confirmed": true, "message": "evil override", "target": "other"}))
-	if len(f.app.applied) != 1 {
-		t.Fatalf("applied %d", len(f.app.applied))
-	}
-	got := f.app.applied[0]
-	if got.Payload.Message != "the exact message" || got.Target != "tgt" || got.Requester != "req" {
-		t.Fatalf("applied %+v: UI params must never change what is applied", got)
-	}
-	if len(f.msg.sent) != 1 || !strings.HasPrefix(f.msg.sent[0], "req|[aoe-wakeup approval "+r.ID+"] Approved: scheduled w1") {
-		t.Fatalf("sent %q", f.msg.sent)
-	}
-	if len(f.svc.Pending()) != 0 || f.svc.History()[0].Outcome != "approved" {
-		t.Fatalf("history %+v", f.svc.History())
-	}
-}
-
-func TestApproveTwiceAppliesOnce(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	for range 3 {
-		f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"confirmed": true}))
-	}
-	if len(f.app.applied) != 1 {
-		t.Fatalf("applied %d times", len(f.app.applied))
-	}
-}
-
-func TestApplyFailureIsReportedToRequester(t *testing.T) {
-	f := newFx(t)
-	f.app.err = errors.New("unit gone")
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"confirmed": true}))
-	if len(f.msg.sent) != 1 || !strings.Contains(f.msg.sent[0], "Approved, but it failed: unit gone") {
-		t.Fatalf("sent %q", f.msg.sent)
-	}
-	if f.svc.History()[0].Outcome != "failed" {
-		t.Fatalf("history %+v", f.svc.History())
-	}
-}
-
-func TestDenyMessagesRequesterWithCleanReason(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodDeny, params(r.ID, map[string]any{"reason": "no\x00thanks\nreally " + strings.Repeat("x", 300)}))
-	if len(f.app.applied) != 0 || len(f.msg.sent) != 1 {
-		t.Fatalf("applied=%v sent=%v", f.app.applied, f.msg.sent)
-	}
-	s := f.msg.sent[0]
-	if !strings.HasPrefix(s, "req|[aoe-wakeup approval "+r.ID+"] Denied by the user: no thanks really ") || strings.ContainsAny(s, "\x00\n") {
-		t.Fatalf("sent %q", s)
-	}
-	if len([]rune(strings.TrimPrefix(s, "req|[aoe-wakeup approval "+r.ID+"] Denied by the user: "))) > 200 {
-		t.Fatal("reason not capped")
-	}
-}
-
-func TestDenyWithoutReasonStillSaysDenied(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodDeny, params(r.ID, nil))
-	if len(f.msg.sent) != 1 || !strings.HasSuffix(f.msg.sent[0], "Denied by the user.") {
-		t.Fatalf("sent %q", f.msg.sent)
-	}
-}
-
-func TestUnknownOrMalformedIDsAreIgnored(t *testing.T) {
-	f := newFx(t)
-	f.submit(t, "m")
-	for _, id := range []string{"", "nope", "../x", strings.Repeat("a", 200)} {
-		f.svc.HandleAction(context.Background(), MethodApprove, params(id, map[string]any{"confirmed": true}))
-		f.svc.HandleAction(context.Background(), MethodDeny, params(id, nil))
-	}
-	f.svc.HandleAction(context.Background(), MethodApprove, json.RawMessage(`[1]`))
-	f.svc.HandleAction(context.Background(), "approval.bogus", params("x", nil))
-	if len(f.app.applied) != 0 || len(f.msg.sent) != 0 || len(f.svc.Pending()) != 1 {
-		t.Fatal("something was decided")
-	}
-}
-
-func TestExpiryDeniesAndMessagesRequester(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	f.now = r.ExpiresAt.Add(time.Second)
-	f.svc.ExpireDue(context.Background())
-	if len(f.svc.Pending()) != 0 || len(f.msg.sent) != 1 || !strings.Contains(f.msg.sent[0], "Expired without a decision") {
-		t.Fatalf("pending=%d sent=%q", len(f.svc.Pending()), f.msg.sent)
-	}
-	if f.svc.History()[0].Outcome != "expired" {
-		t.Fatalf("%+v", f.svc.History())
-	}
-	f.svc.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"confirmed": true}))
-	if len(f.app.applied) != 0 {
-		t.Fatal("expired request approved")
-	}
-}
-
-func TestSubmitCapsPerRequesterAndGlobally(t *testing.T) {
-	f := newFx(t)
-	for i := range MaxPerRequester {
-		if _, err := f.svc.Submit(context.Background(), addReq("m")); err != nil {
-			t.Fatalf("request %d: %v", i, err)
-		}
-	}
-	if _, err := f.svc.Submit(context.Background(), addReq("m")); !errors.Is(err, ErrTooManyPending) {
-		t.Fatalf("per-requester cap: %v", err)
-	}
-	for i := range MaxPending - MaxPerRequester {
-		r := addReq("m")
-		r.Requester = "other" + string(rune('a'+i))
-		if _, err := f.svc.Submit(context.Background(), r); err != nil {
-			t.Fatalf("other %d: %v", i, err)
-		}
-	}
-	r := addReq("m")
-	r.Requester = "someone-else"
-	if _, err := f.svc.Submit(context.Background(), r); !errors.Is(err, ErrTooManyPending) {
-		t.Fatalf("global cap: %v", err)
-	}
-}
-
-func TestSubmitRejectsOversizedMessage(t *testing.T) {
-	f := newFx(t)
-	if _, err := f.svc.Submit(context.Background(), addReq(strings.Repeat("x", MaxMessageBytes+1))); err == nil {
-		t.Fatal("oversized accepted")
-	}
-	if _, err := f.svc.Submit(context.Background(), addReq(strings.Repeat("x", MaxMessageBytes))); err != nil {
-		t.Fatalf("max size rejected: %v", err)
-	}
-}
-
-func TestPendingSurvivesRestartWithFullPayload(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "keep me")
-	f.svc.HandleAction(context.Background(), MethodDeny, params(f.submit(t, "gone").ID, nil))
-
-	again := NewService(Config{Host: f.host, Applier: f.app, Messenger: f.msg, Path: filepath.Join(f.dir, "approvals.json"),
-		Now: func() time.Time { return f.now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	if err := again.Load(); err != nil {
-		t.Fatal(err)
-	}
-	p := again.Pending()
-	if len(p) != 1 || p[0].ID != r.ID || p[0].Payload.Message != "keep me" || p[0].Payload.Calendar != "Mon 09:00" {
-		t.Fatalf("pending after restart: %+v", p)
-	}
-	if len(again.History()) != 1 {
-		t.Fatalf("history after restart: %+v", again.History())
-	}
-	again.Start(context.Background())
-	again.HandleAction(context.Background(), MethodApprove, params(r.ID, map[string]any{"confirmed": true}))
-	if len(f.app.applied) != 1 {
-		t.Fatal("restored request cannot be approved")
-	}
-}
-
-func TestPublishPushesChipBadgePaneAndPage(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	set := map[string]bool{}
-	f.host.mu.Lock()
-	for _, c := range f.host.calls {
-		if c.Method == "ui.state.set" {
-			set[c.Params["slot"].(string)+"/"+c.Params["id"].(string)] = true
-			if s, ok := c.Params["session_id"]; ok && s != "req" {
-				t.Errorf("badge for session %v", s)
-			}
-		}
-	}
-	f.host.mu.Unlock()
-	for _, want := range []string{"header-start/pending", "row-badge/approval", "pane/approvals", "page/wakeups"} {
-		if !set[want] {
-			t.Errorf("not pushed: %s (%v)", want, set)
-		}
-	}
-	f.svc.HandleAction(context.Background(), MethodDeny, params(r.ID, nil))
-	if f.host.count("ui.state.remove") < 3 {
-		t.Fatalf("chip, badge and pane not cleared: %d removes", f.host.count("ui.state.remove"))
-	}
-}
-
-func TestUnchangedStateIsNotPushedAgain(t *testing.T) {
-	f := newFx(t)
-	f.submit(t, "m")
-	before := f.host.count("ui.state.set")
-	f.svc.HandleAction(context.Background(), MethodRefresh, json.RawMessage(`{"origin":"dashboard"}`))
-	if f.host.count("ui.state.set") != before {
-		t.Fatal("re-pushed identical state")
-	}
-}
-
-func TestActionsAreProcessedInOrderThroughTheQueue(t *testing.T) {
-	f := newFx(t)
-	r := f.submit(t, "m")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go f.svc.Run(ctx)
-	f.svc.Enqueue(MethodArm, params(r.ID, nil))
-	f.svc.Enqueue(MethodApprove, params(r.ID, nil))
-	f.svc.Flush()
-	if len(f.app.applied) != 1 {
-		t.Fatalf("arm then approve in order must apply once, got %d", len(f.app.applied))
-	}
-}
-
-func TestToastFailureDoesNotLoseTheRequest(t *testing.T) {
-	f := newFx(t)
-	f.host.failOn = "ui.notify"
-	r := f.submit(t, "m")
-	if len(f.svc.Pending()) != 1 || r.ID == "" {
-		t.Fatal("request lost")
-	}
-}
-
-func (f *fx) pageState(t *testing.T) map[string]any {
-	t.Helper()
-	f.host.mu.Lock()
-	defer f.host.mu.Unlock()
-	for i := len(f.host.calls) - 1; i >= 0; i-- {
-		c := f.host.calls[i]
-		if c.Method == "ui.state.set" && c.Params["slot"] == SlotPage {
-			p, _ := c.Params["payload"].(map[string]any)
-			sec, _ := p["approvals"].(map[string]any)
+	sets := f.host.all("ui.state.set")
+	for i := len(sets) - 1; i >= 0; i-- {
+		if sets[i].Params["slot"] == "page" {
+			p, _ := sets[i].Params["payload"].(map[string]any)
+			sec, _ := p["decisions"].(map[string]any)
 			return sec
 		}
 	}
@@ -445,35 +132,204 @@ func (f *fx) pageState(t *testing.T) map[string]any {
 	return nil
 }
 
-func TestRefusedOriginIsShownOnThePageAndToasted(t *testing.T) {
-	for _, method := range []string{MethodArm, MethodApprove, MethodDeny} {
-		for _, origin := range []string{"token", "socket", ""} {
-			t.Run(method+"/"+origin, func(t *testing.T) {
-				f := newFx(t)
-				r := f.submit(t, "m")
-				toasts := f.host.count("ui.notify")
-				f.svc.HandleAction(context.Background(), method, params(r.ID, map[string]any{"origin": origin, "confirmed": true}))
-				ref, _ := f.pageState(t)["refusal"].(map[string]any)
-				if ref == nil || ref["origin"] != origin || ref["method"] != method {
-					t.Fatalf("page shows no refusal: %v", f.pageState(t))
-				}
-				if f.host.count("ui.notify") != toasts+1 {
-					t.Fatal("no toast for the refusal")
-				}
-				if len(f.app.applied) != 0 || len(f.svc.Pending()) != 1 {
-					t.Fatal("refused action took effect")
-				}
-			})
-		}
+func TestAcceptedAsksOnceInTheCallersCallAndAppliesExactlyTheRequest(t *testing.T) {
+	f := newFx(t)
+	r := addRequest("check the deploy")
+	text, isErr := f.svc.Ask(context.Background(), "h-42", r)
+	if isErr || !strings.Contains(text, "Approved by the user") || !strings.Contains(text, "scheduled w1") {
+		t.Fatalf("%v %q", isErr, text)
+	}
+	asks := f.host.all(ConfirmMethod)
+	if len(asks) != 1 || asks[0].Params["request_id"] != "h-42" {
+		t.Fatalf("%v", asks)
+	}
+	if _, has := asks[0].Params["session_id"]; has {
+		t.Fatal("the prompt names a session: the host must take it from the call")
+	}
+	if len(f.app.applied) != 1 || f.app.applied[0].Payload.Message != "check the deploy" || f.app.applied[0].Requester != "req" {
+		t.Fatalf("%+v", f.app.applied)
+	}
+	h := f.svc.History()
+	if len(h) != 1 || h[0].Outcome != "approved" {
+		t.Fatalf("%+v", h)
+	}
+	if len(f.msg.sent) != 0 {
+		t.Fatalf("the decision goes back in the tool result, not as a message: %v", f.msg.sent)
 	}
 }
 
-func TestRefusalClearsAfterADashboardAction(t *testing.T) {
+func TestEveryOtherOutcomeAppliesNothing(t *testing.T) {
+	for outcome, want := range map[string]string{
+		"denied":      "Denied by the user",
+		"timed_out":   "No answer within 5 minutes",
+		"cancelled":   "withdrawn",
+		"unavailable": "no longer available",
+		"something":   "unexpected answer",
+	} {
+		t.Run(outcome, func(t *testing.T) {
+			f := newFx(t)
+			f.host.outcome = outcome
+			text, isErr := f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+			if !isErr || !strings.Contains(text, want) || !strings.Contains(text, "nothing was done") {
+				t.Fatalf("%v %q", isErr, text)
+			}
+			if len(f.app.applied) != 0 {
+				t.Fatal("applied without an Allow")
+			}
+		})
+	}
+}
+
+func TestApplyFailureAfterAllowIsAnError(t *testing.T) {
 	f := newFx(t)
-	r := f.submit(t, "m")
-	f.svc.HandleAction(context.Background(), MethodArm, params(r.ID, map[string]any{"origin": "token"}))
-	f.svc.HandleAction(context.Background(), MethodArm, params(r.ID, nil))
-	if f.pageState(t)["refusal"] != nil {
-		t.Fatalf("stale refusal: %v", f.pageState(t))
+	f.app.err = errors.New("wakeup w1 changed after the approval was requested")
+	text, isErr := f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+	if !isErr || !strings.Contains(text, "Approved by the user, but it failed") || !strings.Contains(text, "changed after") {
+		t.Fatalf("%v %q", isErr, text)
+	}
+	if h := f.svc.History(); h[0].Outcome != "failed" {
+		t.Fatalf("%+v", h)
+	}
+}
+
+func TestHostRefusalsAreExplainedAndNothingIsApplied(t *testing.T) {
+	for kind, want := range map[string]string{
+		"rate_limited":        "try again in 90 s",
+		"too_many_pending":    "already waits",
+		"capability_missing":  "mcp.confirm",
+		"no_session":          "AoE session",
+		"session_unavailable": "no longer available",
+		"weird":               "weird",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFx(t)
+			data, _ := json.Marshal(map[string]any{"kind": kind, "retry_after_s": 90})
+			f.host.rpcErr = &jsonrpc.RPCError{Code: -32000, Message: "refused", Data: data}
+			text, isErr := f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+			if !isErr || !strings.Contains(text, want) || !strings.Contains(text, "nothing was done") {
+				t.Fatalf("%v %q", isErr, text)
+			}
+			if len(f.app.applied) != 0 || len(f.svc.History()) != 0 {
+				t.Fatal("a refused prompt left a trace or applied")
+			}
+		})
+	}
+}
+
+func TestBadRequestsAreRefusedBeforeAsking(t *testing.T) {
+	f := newFx(t)
+	for name, r := range map[string]Request{
+		"hidden":     addRequest("a‮b"),
+		"too long":   addRequest(strings.Repeat("x", MaxMessageBytes+1)),
+		"no target":  {Op: OpAdd, Requester: "req", Payload: Payload{Message: "m"}},
+		"unknown op": {Op: "drop", Requester: "req", Target: "tgt"},
+	} {
+		if _, isErr := f.svc.Ask(context.Background(), "h-1", r); !isErr {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if _, isErr := f.svc.Ask(context.Background(), "", addRequest("m")); !isErr {
+		t.Error("asked without a call id")
+	}
+	if n := len(f.host.all(ConfirmMethod)); n != 0 {
+		t.Fatalf("asked %d times", n)
+	}
+}
+
+func TestTrashedTargetIsShownAsTextNotAsALink(t *testing.T) {
+	f := newFx(t)
+	f.host.sessions = `{"sessions":[{"id":"req"},{"id":"tgt","trashed":true}]}`
+	f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+	p := f.host.all(ConfirmMethod)[0].Params
+	if p["sessions"] != nil {
+		t.Fatalf("%v", p["sessions"])
+	}
+}
+
+func TestSessionListFailureStillAsksWithoutLinks(t *testing.T) {
+	f := newFx(t)
+	f.host.failOn = "sessions.list"
+	if _, isErr := f.svc.Ask(context.Background(), "h-1", addRequest("m")); isErr {
+		t.Fatal("refused")
+	}
+	if p := f.host.all(ConfirmMethod)[0].Params; p["sessions"] != nil {
+		t.Fatalf("%v", p["sessions"])
+	}
+}
+
+func TestStoredRequestsFromTheOldQueueAreDroppedWithOneMessageEach(t *testing.T) {
+	f := newFx(t)
+	old := map[string]any{
+		"pending": []Request{
+			{ID: "aa11", Op: OpAdd, Requester: "req", Target: "tgt", Payload: Payload{Message: "old ask"}},
+			{ID: "bb22", Op: OpCancel, Requester: "other", Target: "tgt", Payload: Payload{WakeupID: "w1"}},
+		},
+		"history": []Decision{{ID: "cc33", Outcome: "approved", Summary: "earlier"}},
+	}
+	raw, _ := json.Marshal(old)
+	if err := os.WriteFile(f.path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := newFx(t)
+	g.svc.cfg.Path = f.path
+	if err := g.svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	g.svc.Start(context.Background())
+	if len(g.msg.sent) != 2 || !strings.HasPrefix(g.msg.sent[0], "req|") || !strings.Contains(g.msg.sent[0], "aa11") || !strings.Contains(g.msg.sent[0], "ask again") {
+		t.Fatalf("%v", g.msg.sent)
+	}
+	h := g.svc.History()
+	if len(h) != 3 || h[0].Outcome != "dropped" || h[2].ID != "cc33" {
+		t.Fatalf("%+v", h)
+	}
+	data, _ := os.ReadFile(f.path)
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := stored["pending"]; kept {
+		t.Fatalf("old queue kept: %s", data)
+	}
+	again := newFx(t)
+	again.svc.cfg.Path = f.path
+	if err := again.svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	again.svc.Start(context.Background())
+	if len(again.msg.sent) != 0 {
+		t.Fatalf("told twice: %v", again.msg.sent)
+	}
+}
+
+func TestPublishShowsDecisionsAndNoApprovalUI(t *testing.T) {
+	f := newFx(t)
+	f.svc.Start(context.Background())
+	f.host.outcome = "denied"
+	f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+	hist, _ := f.decisionsPage(t)["history"].([]any)
+	if len(hist) != 1 || hist[0].(map[string]any)["outcome"] != "denied" {
+		t.Fatalf("%v", f.decisionsPage(t))
+	}
+	for _, c := range f.host.all("ui.state.set") {
+		if c.Params["slot"] != "page" {
+			t.Fatalf("approval UI pushed: %v", c.Params)
+		}
+	}
+	if n := len(f.host.all("ui.notify")); n != 0 {
+		t.Fatalf("%d toasts", n)
+	}
+}
+
+func TestHistoryIsKeptAcrossRestarts(t *testing.T) {
+	f := newFx(t)
+	f.svc.Ask(context.Background(), "h-1", addRequest("m"))
+	g := newFx(t)
+	g.svc.cfg.Path = f.path
+	if err := g.svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if h := g.svc.History(); len(h) != 1 || h[0].Outcome != "approved" {
+		t.Fatalf("%+v", h)
 	}
 }

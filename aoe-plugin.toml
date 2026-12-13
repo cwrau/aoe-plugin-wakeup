@@ -1,19 +1,20 @@
 id = "io.cwrau.wakeup"
 name = "Wakeup"
 version = "0.1.0"
-api_version = 30
-aoe_version = ">=1.26.0, <2.0.0"
-description = "Persistent, reboot-safe scheduled messages to AoE sessions, served as an MCP server. A session manages its own wakeups; anything aimed at another session needs approval in the AoE UI."
+api_version = 39
+aoe_version = ">=1.28.0, <2.0.0"
+description = "Persistent, reboot-safe scheduled messages to AoE sessions, served as an MCP server. A session manages its own wakeups; anything aimed at another session asks the user in that session's transcript first."
 
 # runtime.worker  - the worker.
 # mcp.serve       - the "wakeup" MCP server; the daemon passes the authenticated session id with every call.
+# mcp.confirm     - asks the calling session's user before acting on another session (mcp.call.confirm).
 # session.read    - sessions.list: titles, trashed/archived state, target resolution.
-# session.message - delivers wakeups and approval decisions into sessions.
-# notifications   - toasts for approval requests and cancelled wakeups.
+# session.message - delivers wakeups into sessions.
+# notifications   - toasts for cancelled wakeups.
 # process.spawn   - systemd-analyze (OnCalendar), date, systemctl (condition units), the push command.
 # fs.read         - the legacy aoe-wakeup records and the agent-limit usage file.
 # fs.write        - the plugin's own state under $XDG_STATE_HOME and the per-session work directories.
-capabilities = ["runtime.worker", "mcp.serve", "session.read", "session.message", "notifications", "process.spawn", "fs.read", "fs.write"]
+capabilities = ["runtime.worker", "mcp.serve", "mcp.confirm", "session.read", "session.message", "notifications", "process.spawn", "fs.read", "fs.write"]
 
 [runtime]
 kind = "command"
@@ -22,14 +23,6 @@ command = [".aoe-build/wakeup-worker"]
 [[runtime.build]]
 command = ["go", "build", "-o", ".aoe-build/wakeup-worker", "./cmd/wakeup-worker"]
 platforms = ["linux"]
-
-[[ui]]
-slot = "header-start"
-id = "pending"
-
-[[ui]]
-slot = "row-badge"
-id = "approval"
 
 [[ui]]
 slot = "row-badge"
@@ -42,10 +35,6 @@ id = "wakeups"
 [[ui]]
 slot = "filter-facet"
 id = "wakeups"
-
-[[ui]]
-slot = "pane"
-id = "approvals"
 
 [[ui]]
 slot = "page"

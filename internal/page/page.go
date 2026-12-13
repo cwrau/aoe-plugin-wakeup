@@ -10,15 +10,15 @@ import (
 )
 
 const (
-	ID              = "wakeups"
-	PluginID        = "io.cwrau.wakeup"
-	Path            = "/plugins/" + PluginID + "/" + ID
-	Version         = 2
-	ApprovalsBudget = 48 << 10
-	WakeupsBudget   = 11 << 10
-	Cap             = 60 << 10
-	SectionApproval = "approvals"
-	SectionWakeups  = "wakeups"
+	ID               = "wakeups"
+	PluginID         = "io.cwrau.wakeup"
+	Path             = "/plugins/" + PluginID + "/" + ID
+	Version          = 3
+	DecisionsBudget  = 16 << 10
+	WakeupsBudget    = 40 << 10
+	Cap              = 60 << 10
+	SectionDecisions = "decisions"
+	SectionWakeups   = "wakeups"
 )
 
 type Host interface {
@@ -72,7 +72,7 @@ func (h *Hub) Set(ctx context.Context, section string, payload any, cmp string) 
 func (h *Hub) combined() ([]byte, string) {
 	doc := map[string]any{"version": Version}
 	key := ""
-	for _, name := range []string{SectionApproval, SectionWakeups} {
+	for _, name := range []string{SectionDecisions, SectionWakeups} {
 		if p, ok := h.parts[name]; ok {
 			doc[name] = p.raw
 			key += name + "=" + p.cmp + "\n"

@@ -110,20 +110,16 @@ func (f *fakeSched) List() ([]model.Record, error) {
 
 type fakeApprovals struct {
 	submitted []approvals.Request
-	pending   []approvals.Request
-	err       error
+	callIDs   []string
+	text      string
+	isErr     bool
 }
 
-func (a *fakeApprovals) Submit(_ context.Context, r approvals.Request) (approvals.Request, error) {
-	if a.err != nil {
-		return approvals.Request{}, a.err
-	}
-	r.ID = "ab12"
-	r.ExpiresAt = base.Add(24 * time.Hour)
+func (a *fakeApprovals) Ask(_ context.Context, callID string, r approvals.Request) (string, bool) {
 	a.submitted = append(a.submitted, r)
-	return r, nil
+	a.callIDs = append(a.callIDs, callID)
+	return a.text, a.isErr
 }
-func (a *fakeApprovals) Pending() []approvals.Request { return a.pending }
 
 type fakeSessions struct {
 	byTitle map[string][]string
@@ -170,14 +166,15 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{
 		sched: &fakeSched{records: map[string]model.Record{}},
-		appr:  &fakeApprovals{},
+		appr:  &fakeApprovals{text: "Approved by the user: scheduled w-x"},
 		dir:   t.TempDir(),
 	}
 	sess := &fakeSessions{
 		byTitle: map[string][]string{"Child": {"child"}, "Twin": {"t1", "t2"}},
 		live:    map[string]engine.State{"me": engine.StateLive, "other": engine.StateLive, "child": engine.StateLive, "dead": engine.StateTrashed},
 	}
-	r.s = New(Deps{Sched: r.sched, Approvals: r.appr, Sessions: sess, Dates: fakeDates{}, Now: func() time.Time { return base }, WorkBase: r.dir})
+	r.s = New(Deps{Sched: r.sched, Approvals: r.appr, Sessions: sess, Dates: fakeDates{}, Now: func() time.Time { return base }, WorkBase: r.dir,
+		CallID: func(context.Context) string { return "h-9" }})
 	return r
 }
 
@@ -282,27 +279,50 @@ func TestAddNamingYourOwnIDExplicitlyStillSchedulesDirectly(t *testing.T) {
 	}
 }
 
-func TestAddForAnotherSessionNeedsApprovalAndReturnsImmediately(t *testing.T) {
+func TestAddForAnotherSessionAsksTheUserInTheSameCall(t *testing.T) {
 	r := newRig(t)
 	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "full text of the message", "session": "other", "conditions": []string{"work.target"}})
-	if isErr {
-		t.Fatalf("%q", text)
+	if isErr || text != "Approved by the user: scheduled w-x" {
+		t.Fatalf("%v %q", isErr, text)
 	}
 	if len(r.sched.calls) != 0 {
-		t.Fatalf("scheduled without approval: %v", r.sched.calls)
+		t.Fatalf("scheduled by the server itself instead of after the answer: %v", r.sched.calls)
 	}
-	if len(r.appr.submitted) != 1 {
-		t.Fatal("no approval request")
+	if len(r.appr.submitted) != 1 || r.appr.callIDs[0] != "h-9" {
+		t.Fatalf("%v %v", r.appr.submitted, r.appr.callIDs)
 	}
 	q := r.appr.submitted[0]
 	if q.Op != approvals.OpAdd || q.Requester != "me" || q.Target != "other" || q.Payload.Message != "full text of the message" ||
 		q.Payload.When != base.Add(21*time.Hour).Unix() || q.Payload.Active[0] != "work.target" {
 		t.Fatalf("%+v", q)
 	}
-	for _, want := range []string{"ab12", "approval", "message you"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("result lacks %q: %s", want, text)
+}
+
+func TestAskRefusalSurfacesAsToolError(t *testing.T) {
+	r := newRig(t)
+	r.appr.text, r.appr.isErr = "Denied by the user; nothing was done.", true
+	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "other"})
+	if !isErr || text != "Denied by the user; nothing was done." {
+		t.Fatalf("%v %q", isErr, text)
+	}
+}
+
+func TestToolTextsNoLongerPromiseAQueue(t *testing.T) {
+	r := newRig(t)
+	raw, _ := json.Marshal(r.s.ListTools())
+	for _, stale := range []string{"returns at once", "approval id", "messages you", "AoE UI", "do not wait or poll"} {
+		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(stale)) {
+			t.Errorf("tool texts still say %q", stale)
 		}
+	}
+	if !strings.Contains(string(raw), "waits up to 5 minutes") {
+		t.Error("tool texts do not say that the call waits for the answer")
+	}
+}
+
+func TestDefaultCallIDIsTheHostRequestID(t *testing.T) {
+	if New(Deps{}).d.CallID == nil {
+		t.Fatal("no default call id source")
 	}
 }
 
@@ -359,38 +379,28 @@ func TestAddOversizedCrossSessionMessageIsRejectedBeforeQueueing(t *testing.T) {
 	}
 }
 
-func TestAddApprovalCapSurfacesAsToolError(t *testing.T) {
-	r := newRig(t)
-	r.appr.err = approvals.ErrTooManyPending
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "other"})
-	if !isErr || !strings.Contains(text, "too many approval requests") {
-		t.Fatalf("%q", text)
-	}
-}
-
 func seed(r *rig) {
 	r.sched.records["mine1"] = model.Record{ID: "mine1", Session: "me", Message: "my secret plan", Created: "c", When: base.Add(time.Hour).Unix()}
 	r.sched.records["mine2"] = model.Record{ID: "mine2", Session: "me", Message: "weekly", Calendar: "Mon 09:00", NextDue: base.Add(2 * time.Hour).Unix(), Runs: 3}
 	r.sched.records["theirs"] = model.Record{ID: "theirs", Session: "other", Message: "SECRET OF OTHER", When: base.Add(time.Hour).Unix()}
 }
 
-func TestListShowsOnlyOwnWakeupsAndOwnPendingApprovals(t *testing.T) {
+func TestListShowsOnlyOwnWakeups(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	r.appr.pending = []approvals.Request{
-		{ID: "mineA", Op: approvals.OpAdd, Requester: "me", Target: "other", Payload: approvals.Payload{Message: "pending by me"}},
-		{ID: "notmine", Op: approvals.OpAdd, Requester: "other", Target: "me", Payload: approvals.Payload{Message: "PENDING BY OTHER"}},
-	}
 	text, isErr := r.call(t, sp("me"), "list", map[string]any{})
 	if isErr {
 		t.Fatalf("%q", text)
 	}
-	for _, want := range []string{"mine1", "mine2", "my secret plan", "pending by me", "mineA"} {
+	for _, want := range []string{"mine1", "mine2", "my secret plan"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("list lacks %q:\n%s", want, text)
 		}
 	}
-	for _, leak := range []string{"theirs", "SECRET OF OTHER", "PENDING BY OTHER", "notmine"} {
+	if strings.Contains(text, "pending_approvals") {
+		t.Errorf("list still reports a queue:\n%s", text)
+	}
+	for _, leak := range []string{"theirs", "SECRET OF OTHER"} {
 		if strings.Contains(text, leak) {
 			t.Errorf("list leaks %q:\n%s", leak, text)
 		}

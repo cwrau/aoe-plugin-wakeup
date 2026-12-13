@@ -13,30 +13,27 @@ import (
 	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
 )
 
-func TestMaximumApprovalsAndAHugeWakeupListStayUnderTheCapWithApprovalsWhole(t *testing.T) {
+func TestFullDecisionLogAndAHugeWakeupListStayUnderTheCap(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
-	var reqs []approvals.Request
-	for i := range approvals.MaxPending {
-		reqs = append(reqs, approvals.Request{
-			ID: fmt.Sprintf("a%d", i), Op: approvals.OpAdd, Requester: "req", Target: "tgt", RequestedAt: now, ExpiresAt: now.Add(time.Hour),
-			Payload: approvals.Payload{Message: strings.Repeat("é", approvals.MaxMessageBytes/2), Calendar: "Mon 09:00"},
-		})
+	var hist []approvals.Decision
+	for i := range 50 {
+		hist = append(hist, approvals.Decision{ID: fmt.Sprintf("a%d", i), Op: approvals.OpAdd, Requester: "req", Target: "tgt", Summary: strings.Repeat("é", 240), Outcome: "approved", At: now})
 	}
 	var recs []model.Record
 	for i := range 500 {
 		recs = append(recs, model.Record{ID: fmt.Sprintf("w%03d", i), Session: "s", Message: strings.Repeat("x", 600), Created: "c", When: now.Add(time.Duration(i+1) * time.Hour).Unix()})
 	}
-	av := approvals.PageState(reqs, nil, now, page.ApprovalsBudget)
+	dv := approvals.PageState(hist, now, page.DecisionsBudget)
 	wv := board.Build(recs, map[string]string{}, now, page.WakeupsBudget)
-	if len(av.Pending)+av.More != approvals.MaxPending || len(av.Pending) < 10 {
-		t.Fatalf("approvals shown %d, more %d", len(av.Pending), av.More)
+	if len(dv.History) < 20 {
+		t.Fatalf("only %d decisions fit", len(dv.History))
 	}
-	if wv.More == 0 || len(wv.Items) == 0 {
+	if wv.More == 0 || len(wv.Items) < 30 {
 		t.Fatalf("wakeups shown %d, more %d", len(wv.Items), wv.More)
 	}
 	h := &captured{}
 	hub := page.New(h, nil)
-	hub.Set(context.Background(), page.SectionApproval, av, "")
+	hub.Set(context.Background(), page.SectionDecisions, dv, "")
 	hub.Set(context.Background(), page.SectionWakeups, wv, "")
 	if h.size == 0 || h.size > 64<<10 {
 		t.Fatalf("page %d bytes", h.size)

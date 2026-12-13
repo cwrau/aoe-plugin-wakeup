@@ -9,9 +9,9 @@ h1{font-size:18px;margin:0 0 12px}h2{font-size:15px;margin:20px 0 8px;color:var(
 pre{margin:8px 14px;padding:10px;background:var(--bg);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;word-break:break-word;font:13px ui-monospace,monospace}
 .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line)}
 button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer}
-button.primary{background:var(--ok);color:#000;border-color:var(--ok)}button.danger{border-color:var(--bad);color:var(--bad)}
+button.danger{border-color:var(--bad);color:var(--bad)}
 input{font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
-.refusal{border:1px solid var(--bad);color:var(--bad);border-radius:6px;padding:10px 14px;margin:0 0 12px}#bar{display:flex;gap:8px;margin:0 0 12px}#bar .filter{flex:1}.hidden{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:8px 14px;margin:0 0 12px}.hidden.warn{border-color:var(--warn)}
+#bar{display:flex;gap:8px;margin:0 0 12px}#bar .filter{flex:1}.hidden{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:8px 14px;margin:0 0 12px}.hidden.warn{border-color:var(--warn)}
 a.session{color:var(--ok);text-decoration:underline;cursor:pointer}.mut{color:var(--mut)}.warn{color:var(--warn)}.empty{padding:24px;text-align:center;color:var(--mut)}
 </style></head><body><main><div id="bar"></div><div id="root"></div></main><script>
 let next = 0;
@@ -107,10 +107,9 @@ function setFilter(text) {
 }
 filterInput.addEventListener("input", () => { filterText = filterInput.value; render(); });
 function applyLink(link) {
-  if (typeof link !== "string" || !link) return;
-  if (link.startsWith(LINK_PREFIX) && SESSION_ID.test(link.slice(LINK_PREFIX.length))) { focus = null; setFilter(link.slice(LINK_PREFIX.length)); return; }
-  focus = link;
-  render();
+  if (typeof link !== "string" || !link.startsWith(LINK_PREFIX)) return;
+  const id = link.slice(LINK_PREFIX.length);
+  if (SESSION_ID.test(id)) setFilter(id);
 }
 function fill(node, text, sessionId) {
   if (!sessionId || !SESSION_ID.test(sessionId) || !sessions.has(sessionId)) { node.textContent = visible(text); return node; }
@@ -131,44 +130,10 @@ function button(label, cls, onClick) {
   b.addEventListener("click", onClick);
   return b;
 }
-const confirming = new Map();
 const cancelling = new Set();
-let lastSig = "", state = null, focus = null;
+let lastSig = "", state = null;
 function act(method, params) { return call("action", { method, params }).catch(() => {}); }
 function whenText(iso) { return iso ? new Date(iso).toLocaleString() : ""; }
-function renderCard(p) {
-  const c = el("div", "card");
-  if (focus === p.id) c.style.outline = "2px solid var(--warn)";
-  c.appendChild(el("div", "head", p.summary));
-  const facts = p.facts.slice();
-  facts.push({ key: "expires", value: whenText(p.expiresAt) });
-  for (const f of facts) {
-    const r = el("div", "row");
-    r.appendChild(el("span", "k", f.key));
-    r.appendChild(fill(el("span", "v"), f.value, f.session));
-    c.appendChild(r);
-  }
-  if (p.current) {
-    c.appendChild(el("div", "row")).appendChild(el("span", "k", "current message, replaced by this edit"));
-    c.appendChild(el("pre", "current", p.current));
-  }
-  if (p.message) {
-    c.appendChild(el("div", "row")).appendChild(el("span", "k", "message (verbatim)"));
-    c.appendChild(el("pre", "message", p.message));
-  }
-  const actions = el("div", "actions");
-  const reason = el("input"); reason.placeholder = "reason (optional)";
-  if (confirming.has(p.id)) {
-    actions.appendChild(button("Confirm approve", "primary", () => { confirming.delete(p.id); act("approval.approve", { id: p.id, confirmed: true }); }));
-    actions.appendChild(button("Cancel", "", () => { confirming.delete(p.id); render(); }));
-  } else {
-    actions.appendChild(button("Approve…", "", () => { confirming.set(p.id, Date.now()); render(); }));
-  }
-  actions.appendChild(reason);
-  actions.appendChild(button("Deny", "danger", () => { confirming.delete(p.id); act("approval.deny", { id: p.id, reason: reason.value }); }));
-  c.appendChild(actions);
-  return c;
-}
 function renderWakeup(it) {
   const c = el("div", "card");
   c.appendChild(el("div", "head", (it.title || it.session) + " · " + (it.kind === "recurring" ? "every " + it.spec : "once") + " · next " + whenText(it.next)));
@@ -189,24 +154,9 @@ function renderWakeup(it) {
   c.appendChild(actions);
   return c;
 }
-function renderApprovals(root, a) {
-  root.appendChild(el("h2", "", "Waiting for approval"));
-  root.appendChild(el("p", "mut", "Approving does exactly what is shown, with the message verbatim. Only a dashboard login can decide."));
-  if (a.refusal) {
-    const origin = a.refusal.origin || "unknown";
-    const banner = el("div", "refusal", "Refused at " + whenText(a.refusal.at) + ": the server ignored your " + a.refusal.method.replace("approval.", "") + " because this login is a \"" + origin + "\" login. Only a dashboard passphrase login (aoe serve --auth passphrase) can decide approvals.");
-    banner.setAttribute("role", "alert");
-    root.appendChild(banner);
-  }
-  const shown = a.pending.filter((p) => matches(approvalSessions(p)));
-  if (!a.pending.length) root.appendChild(el("div", "empty", "Nothing waits for you."));
-  else if (!shown.length) root.appendChild(el("div", "empty", "No waiting approval matches the filter."));
-  for (const p of shown) root.appendChild(renderCard(p));
-  if (a.more > 0) root.appendChild(el("p", "warn", a.more + " more waiting; decide the shown ones first."));
-}
 function renderWakeups(root, w, truncated) {
   root.appendChild(el("h2", "", "Pending wakeups"));
-  if (truncated) { root.appendChild(el("p", "warn", "The wakeup list is not shown: it does not fit next to the approvals right now.")); return; }
+  if (truncated) { root.appendChild(el("p", "warn", "The wakeup list is not shown: it does not fit into the page right now.")); return; }
   if (!w) { root.appendChild(el("div", "empty", "No data yet.")); return; }
   const shown = w.items.filter((it) => matches([it.session]));
   if (!w.items.length) root.appendChild(el("div", "empty", "No pending wakeups."));
@@ -214,9 +164,11 @@ function renderWakeups(root, w, truncated) {
   for (const it of shown) root.appendChild(renderWakeup(it));
   if (w.more > 0) root.appendChild(el("p", "warn", w.more + " more not shown."));
 }
-function renderHistory(root, a) {
+function renderHistory(root, d0) {
   root.appendChild(el("h2", "", "Recent decisions"));
-  for (const d of a.history) {
+  root.appendChild(el("p", "mut", "Requests for other sessions ask the user in the requesting session's transcript; these are the answers."));
+  if (!d0.history.length) root.appendChild(el("div", "empty", "No decisions yet."));
+  for (const d of d0.history) {
     if (!matches([d.requester, d.target])) continue;
     const r = el("div", "row");
     r.appendChild(el("span", "k", whenText(d.at) + " " + d.outcome));
@@ -234,21 +186,16 @@ function renderHistory(root, a) {
     }
   }
 }
-function approvalSessions(p) {
-  return [p.requester, p.target, ...p.facts.map((f) => f.session)];
-}
-function hiddenCounts(a, w) {
-  let approvals = 0, items = 0;
-  for (const p of a.pending) if (!matches(approvalSessions(p))) approvals++;
+function hiddenCount(d, w) {
+  let items = 0;
   if (w) for (const it of w.items) if (!matches([it.session])) items++;
-  for (const d of a.history) if (!matches([d.requester, d.target])) items++;
-  return { approvals, items };
+  for (const x of d.history) if (!matches([x.requester, x.target])) items++;
+  return items;
 }
-function renderHidden(root, a, w) {
-  const h = hiddenCounts(a, w);
-  const n = h.approvals || h.items;
+function renderHidden(root, d, w) {
+  const n = hiddenCount(d, w);
   if (!n) return;
-  const bar = el("div", h.approvals ? "hidden warn" : "hidden", n + (h.approvals ? " waiting approvals" : " items") + " hidden by the filter");
+  const bar = el("div", "hidden", n + " items hidden by the filter");
   bar.setAttribute("role", "status");
   bar.appendChild(button("Show all", "", () => setFilter("")));
   root.appendChild(bar);
@@ -258,11 +205,10 @@ function render() {
   root.textContent = "";
   root.appendChild(el("h1", "", "Wakeups"));
   if (!state) { root.appendChild(el("div", "empty", "No data yet.")); return; }
-  const a = state.approvals || { pending: [], more: 0, history: [] };
-  renderHidden(root, a, state.wakeups);
-  renderApprovals(root, a);
+  const d = state.decisions && Array.isArray(state.decisions.history) ? state.decisions : { history: [] };
+  renderHidden(root, d, state.wakeups);
   renderWakeups(root, state.wakeups, state.truncated === "wakeups");
-  renderHistory(root, a);
+  renderHistory(root, d);
 }
 async function refresh() {
   let next;
@@ -270,7 +216,6 @@ async function refresh() {
   const sig = JSON.stringify(next, (k, v) => (k === "now" ? undefined : v));
   if (sig === lastSig) return;
   lastSig = sig;
-  if (next && next.approvals && next.approvals.refusal) confirming.clear();
   await loadSessions();
   state = next;
   render();

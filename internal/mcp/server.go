@@ -16,6 +16,7 @@ import (
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/approvals"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/engine"
+	"github.com/cwrau/aoe-plugin-wakeup/internal/jsonrpc"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 )
 
@@ -44,8 +45,7 @@ type Scheduler interface {
 }
 
 type Approver interface {
-	Submit(context.Context, approvals.Request) (approvals.Request, error)
-	Pending() []approvals.Request
+	Ask(ctx context.Context, callID string, r approvals.Request) (string, bool)
 }
 
 type Sessions interface {
@@ -63,6 +63,7 @@ type Deps struct {
 	Dates     Dates
 	Now       func() time.Time
 	WorkBase  string
+	CallID    func(context.Context) string
 }
 
 type Server struct {
@@ -76,6 +77,9 @@ const maxMissesPerHour = 20
 func New(d Deps) *Server {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.CallID == nil {
+		d.CallID = jsonrpc.RequestID
 	}
 	return &Server{d: d, misses: map[string][]time.Time{}}
 }
@@ -138,7 +142,7 @@ func schema(props map[string]any, required ...string) map[string]any {
 }
 
 func (s *Server) ListTools() ToolsList {
-	session := prop("string", "Another session (id or exact title). Needs the user's approval in the AoE UI; returns at once with an approval id.")
+	session := prop("string", "Another session (id or exact title). Asks the user in your transcript; the call waits up to 5 minutes for the answer.")
 	return ToolsList{Tools: []Tool{
 		{Name: "add", Description: addDescription, InputSchema: schema(map[string]any{
 			"message":    prop("string", "What the woken session should do; at most two sentences, no customer names."),
@@ -223,12 +227,10 @@ func (s *Server) target(ctx context.Context, caller, ref string) (string, error)
 }
 
 func (s *Server) request(ctx context.Context, r approvals.Request) Result {
-	q, err := s.d.Approvals.Submit(ctx, r)
-	if err != nil {
-		return fail("%v", err)
-	}
-	return ok(fmt.Sprintf("Needs the user's approval, requested (approval id %s): %s\nNothing happens until the user decides in the AoE UI. AoE will message you with the decision; do not wait or poll, continue other work. The request expires %s.",
-		q.ID, approvals.Summary(q), q.ExpiresAt.Local().Format("2006-01-02 15:04 MST")))
+	text, isErr := s.d.Approvals.Ask(ctx, s.d.CallID(ctx), r)
+	res := ok(text)
+	res.IsError = isErr
+	return res
 }
 
 type addArgs struct {
@@ -334,18 +336,7 @@ func (s *Server) list(caller string, raw json.RawMessage) Result {
 		mine = append(mine, it)
 	}
 	sort.Slice(mine, func(i, j int) bool { return mine[i].due.Before(mine[j].due) })
-	type pending struct {
-		ID      string `json:"id"`
-		Summary string `json:"summary"`
-		Expires string `json:"expires"`
-	}
-	var waiting []pending
-	for _, q := range s.d.Approvals.Pending() {
-		if q.Requester == caller {
-			waiting = append(waiting, pending{ID: q.ID, Summary: approvals.Summary(q), Expires: q.ExpiresAt.Local().Format(time.RFC3339)})
-		}
-	}
-	out := map[string]any{"session": caller, "wakeups": nonNil(mine), "pending_approvals": nonNil(waiting)}
+	out := map[string]any{"session": caller, "wakeups": nonNil(mine)}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	return ok(string(b))
 }
