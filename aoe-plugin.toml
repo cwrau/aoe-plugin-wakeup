@@ -1,7 +1,7 @@
 id = "io.cwrau.wakeup"
 name = "Wakeup"
 version = "0.1.0"
-api_version = 39
+api_version = 44
 aoe_version = ">=1.28.0, <2.0.0"
 description = "Persistent, reboot-safe scheduled messages to AoE sessions, served as an MCP server. A session manages its own wakeups; anything aimed at another session asks the user in that session's transcript first."
 
