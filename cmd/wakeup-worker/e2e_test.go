@@ -38,6 +38,7 @@ type hostSim struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	stateDir string
+	readErr  error
 }
 
 func (h *hostSim) record(method string, params map[string]any) {
@@ -181,6 +182,11 @@ func startWorker(t *testing.T, stateDir string, sessions string) *hostSim {
 				}
 			}
 		}
+		if err := sc.Err(); err != nil {
+			h.mu.Lock()
+			h.readErr = err
+			h.mu.Unlock()
+		}
 	}()
 	t.Cleanup(h.stop)
 	return h
@@ -192,6 +198,12 @@ func (h *hostSim) stop() {
 	select {
 	case <-h.done:
 	case <-time.After(2 * time.Second):
+	}
+	h.mu.Lock()
+	err := h.readErr
+	h.mu.Unlock()
+	if err != nil {
+		h.t.Errorf("reading the worker's output: %v", err)
 	}
 }
 
