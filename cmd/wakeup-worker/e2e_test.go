@@ -257,8 +257,6 @@ func eventually(t *testing.T, what string, within time.Duration, cond func() boo
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func sp(s string) *string { return &s }
-
 func recordFiles(t *testing.T, stateDir string) []string {
 	t.Helper()
 	m, _ := filepath.Glob(filepath.Join(stateDir, "aoe-plugin-wakeup", "records", "*.json"))
@@ -314,7 +312,7 @@ func TestDaemonTokenCallIsRefused(t *testing.T) {
 func TestOwnWakeupFiresThroughTheRealTimerAndRetires(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	text, isErr := h.tool(sp("me"), "add", map[string]any{"when": "now + 2 seconds", "message": "ping me"})
+	text, isErr := h.tool(new("me"), "add", map[string]any{"when": "now + 2 seconds", "message": "ping me"})
 	if isErr {
 		t.Fatalf("%q", text)
 	}
@@ -336,7 +334,7 @@ func TestOwnWakeupFiresThroughTheRealTimerAndRetires(t *testing.T) {
 func TestWakeupSurvivesWorkerRestartAndOverdueOnesFireAtStart(t *testing.T) {
 	dir := t.TempDir()
 	h1 := startWorker(t, dir, sessionsJSON)
-	if _, isErr := h1.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "later"}); isErr {
+	if _, isErr := h1.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "later"}); isErr {
 		t.Fatal("add failed")
 	}
 	h1.stop()
@@ -352,7 +350,7 @@ func TestWakeupSurvivesWorkerRestartAndOverdueOnesFireAtStart(t *testing.T) {
 	if m := h2.messagesTo("other")[0]; !strings.Contains(m, "Scheduled wakeup overdue1") || !strings.Contains(m, "delayed since") || !strings.HasSuffix(m, "was due while down") {
 		t.Fatalf("%q", m)
 	}
-	text, _ := h2.tool(sp("me"), "list", map[string]any{})
+	text, _ := h2.tool(new("me"), "list", map[string]any{})
 	if !strings.Contains(text, "later") || strings.Contains(text, "was due while down") {
 		t.Fatalf("%s", text)
 	}
@@ -391,7 +389,7 @@ func TestGoneSessionCancelsAtFireTime(t *testing.T) {
 func TestCrossSessionAddAsksTheUserInsideTheCallAndSchedulesOnAllow(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	text, isErr := h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "please check the thing", "session": "other"})
+	text, isErr := h.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "please check the thing", "session": "other"})
 	if isErr || !strings.HasPrefix(text, "Approved by the user: scheduled ") {
 		t.Fatalf("%q", text)
 	}
@@ -420,11 +418,11 @@ func TestCrossSessionAddAsksTheUserInsideTheCallAndSchedulesOnAllow(t *testing.T
 	if !strings.Contains(string(raw), `"session": "other"`) || !strings.Contains(string(raw), `"creator": "me"`) || !strings.Contains(string(raw), "please check the thing") {
 		t.Fatalf("%s", raw)
 	}
-	mine, _ := h.tool(sp("me"), "list", map[string]any{})
+	mine, _ := h.tool(new("me"), "list", map[string]any{})
 	if strings.Contains(mine, "please check the thing") {
 		t.Fatalf("requester sees the target's wakeup: %s", mine)
 	}
-	theirs, _ := h.tool(sp("other"), "list", map[string]any{})
+	theirs, _ := h.tool(new("other"), "list", map[string]any{})
 	if !strings.Contains(theirs, "please check the thing") {
 		t.Fatalf("target does not see its own wakeup: %s", theirs)
 	}
@@ -434,7 +432,7 @@ func TestDenyAppliesNothingAndTellsTheCallerInTheResult(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
 	h.setOutcome("denied")
-	text, isErr := h.tool(sp("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly nag", "session": "other"})
+	text, isErr := h.tool(new("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly nag", "session": "other"})
 	if !isErr || !strings.Contains(text, "Denied by the user") {
 		t.Fatalf("%q", text)
 	}
@@ -455,7 +453,7 @@ func TestHostWithoutPromptsRefusesAndSchedulesNothing(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
 	h.setConfirmError("capability_missing")
-	text, isErr := h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "m", "session": "other"})
+	text, isErr := h.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "m", "session": "other"})
 	if !isErr || !strings.Contains(text, "mcp.confirm") || len(recordFiles(t, dir)) != 0 {
 		t.Fatalf("%v %q", isErr, text)
 	}
@@ -479,7 +477,7 @@ func TestRequestsQueuedByTheOldVersionAreDroppedWithOneMessage(t *testing.T) {
 	}
 	h.stop()
 	h2 := startWorker(t, dir, sessionsJSON)
-	h2.tool(sp("me"), "list", map[string]any{})
+	h2.tool(new("me"), "list", map[string]any{})
 	if len(h2.messagesTo("me")) != 0 {
 		t.Fatal("told twice")
 	}
@@ -488,7 +486,7 @@ func TestRequestsQueuedByTheOldVersionAreDroppedWithOneMessage(t *testing.T) {
 func TestPageCancelNeedsDashboardOrigin(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	_, _ = h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "cancel me via page"})
+	_, _ = h.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "cancel me via page"})
 	files := recordFiles(t, dir)
 	id := strings.TrimSuffix(filepath.Base(files[0]), ".json")
 	h.notify("wakeup.cancel", map[string]any{"id": id, "origin": "socket"})
@@ -503,7 +501,7 @@ func TestPageCancelNeedsDashboardOrigin(t *testing.T) {
 func TestWakeupsPageListsEverythingForTheOperator(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	_, _ = h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "visible on the board"})
+	_, _ = h.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "visible on the board"})
 	eventually(t, "board state", 5*time.Second, func() bool {
 		for _, c := range h.calls("ui.state.set") {
 			if c.Params["slot"] == "page" && c.Params["id"] == "wakeups" && strings.Contains(fmt.Sprint(c.Params["payload"]), "visible on the board") {
@@ -533,7 +531,7 @@ func TestImportLegacyThroughProviderCall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(legacyDir, "migrated", "20261001-090000-0001.json")); err != nil {
 		t.Fatal("legacy record not moved")
 	}
-	text, _ := h.tool(sp("me"), "list", map[string]any{})
+	text, _ := h.tool(new("me"), "list", map[string]any{})
 	if !strings.Contains(text, "migrated weekly") {
 		t.Fatalf("%s", text)
 	}
@@ -542,7 +540,7 @@ func TestImportLegacyThroughProviderCall(t *testing.T) {
 func TestProviderStatusRevealsNoContent(t *testing.T) {
 	dir := t.TempDir()
 	h := startWorker(t, dir, sessionsJSON)
-	_, _ = h.tool(sp("me"), "add", map[string]any{"when": "now + 1 hour", "message": "TOP SECRET TEXT"})
+	_, _ = h.tool(new("me"), "add", map[string]any{"when": "now + 1 hour", "message": "TOP SECRET TEXT"})
 	raw := h.request("provider.status", map[string]any{})
 	if strings.Contains(string(raw), "TOP SECRET") || !strings.Contains(string(raw), `"pending_wakeups":1`) {
 		t.Fatalf("%s", raw)

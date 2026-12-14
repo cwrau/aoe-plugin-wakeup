@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -121,9 +122,9 @@ func newFx(t *testing.T) *fx {
 func (f *fx) decisionsPage(t *testing.T) map[string]any {
 	t.Helper()
 	sets := f.host.all("ui.state.set")
-	for i := len(sets) - 1; i >= 0; i-- {
-		if sets[i].Params["slot"] == "page" {
-			p, _ := sets[i].Params["payload"].(map[string]any)
+	for _, set := range slices.Backward(sets) {
+		if set.Params["slot"] == "page" {
+			p, _ := set.Params["payload"].(map[string]any)
 			sec, _ := p["decisions"].(map[string]any)
 			return sec
 		}

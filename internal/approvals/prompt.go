@@ -226,7 +226,7 @@ func Prompt(callID string, r Request, live func(string) bool) (ConfirmParams, er
 	if r.Op != OpAdd && r.Payload.Snap == nil {
 		return ConfirmParams{}, errors.New("the current state of the wakeup was not recorded with this request, so it cannot be shown for approval")
 	}
-	pr := &prompt{ConfirmParams: ConfirmParams{RequestID: callID, Title: t, Summary: clip(promptSummary(r), maxSummaryRunes), TimeoutS: PromptTimeoutS}, live: live}
+	pr := &prompt{RequestID: callID, Title: t, Summary: clip(promptSummary(r), maxSummaryRunes), TimeoutS: PromptTimeoutS, live: live}
 	p := r.Payload
 	if r.Target != r.Requester {
 		pr.session("Target", "Target session", r.Target)

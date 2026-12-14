@@ -39,7 +39,7 @@ func (c Calendar) elapses(spec string, n int, base time.Time) ([]time.Time, erro
 		return nil, fmt.Errorf("invalid or never-matching OnCalendar spec: %s", spec)
 	}
 	var times []time.Time
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		m := elapseLine.FindStringSubmatch(line)
 		if m == nil {
 			continue

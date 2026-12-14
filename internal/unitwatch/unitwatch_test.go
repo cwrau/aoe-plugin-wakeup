@@ -111,8 +111,7 @@ func TestWatcherReportsOnlyUnitsBecomingActive(t *testing.T) {
 		OnSync:   func() { mu.Lock(); syncs++; mu.Unlock() },
 		After:    time.After,
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go w.Run(ctx)
 
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return syncs == 1 && mgr.count() >= 1 })
@@ -140,8 +139,7 @@ func TestWatcherIgnoresNonUnitInterfaceChanges(t *testing.T) {
 		OnSync:   func() { synced <- struct{}{} },
 		After:    time.After,
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go w.Run(ctx)
 	<-synced
 	err := srv.Emit("/org/freedesktop/systemd1/unit/x_2etarget", "org.freedesktop.DBus.Properties.PropertiesChanged",
@@ -179,8 +177,7 @@ func TestWatcherRetriesDialAndResyncsAfterReconnect(t *testing.T) {
 		OnSync:   func() { mu.Lock(); syncs++; mu.Unlock() },
 		After:    func(time.Duration) <-chan time.Time { return time.After(5 * time.Millisecond) },
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go w.Run(ctx)
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return syncs == 1 })
 	mu.Lock()

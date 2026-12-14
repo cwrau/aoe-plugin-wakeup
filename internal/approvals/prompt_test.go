@@ -125,7 +125,7 @@ func TestEditPromptQuotesBothMessagesSoNeitherCanFakeTheOther(t *testing.T) {
 	r := Request{Op: OpEdit, Requester: "req", Target: "tgt", Payload: Payload{WakeupID: "w1", HasMessage: true, Message: forged, Snap: snap("old text\nsecond line")}}
 	text := mustPrompt(t, r, liveAll).Verbatim.Text
 	var headings []string
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, quotePrefix):
 		case line == headingNew || line == headingCurrent:

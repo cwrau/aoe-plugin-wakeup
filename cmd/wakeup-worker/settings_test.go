@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -13,10 +14,8 @@ func env(m map[string]string) func(string) string { return func(k string) string
 func answer(values map[string]any, fail ...string) callFunc {
 	return func(_ context.Context, method string, params any) (json.RawMessage, error) {
 		key := params.(map[string]any)["key"].(string)
-		for _, f := range fail {
-			if f == key {
-				return nil, errors.New("boom")
-			}
+		if slices.Contains(fail, key) {
+			return nil, errors.New("boom")
 		}
 		v, ok := values[key]
 		if !ok {

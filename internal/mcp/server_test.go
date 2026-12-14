@@ -191,8 +191,6 @@ func (r *rig) call(t *testing.T, caller *string, tool string, args any) (text st
 	return res.Content[0].Text, res.IsError
 }
 
-func sp(s string) *string { return &s }
-
 func TestListToolsHasStableNamesAndSchemas(t *testing.T) {
 	r := newRig(t)
 	got := r.s.ListTools()
@@ -238,17 +236,17 @@ func TestNoSessionIdentityRefusesEveryTool(t *testing.T) {
 
 func TestUnknownToolAndWrongServer(t *testing.T) {
 	r := newRig(t)
-	if text, isErr := r.call(t, sp("me"), "nope", map[string]any{}); !isErr || !strings.Contains(text, "unknown tool") {
+	if text, isErr := r.call(t, new("me"), "nope", map[string]any{}); !isErr || !strings.Contains(text, "unknown tool") {
 		t.Fatalf("%q", text)
 	}
-	if _, err := r.s.CallTool(context.Background(), CallParams{Server: "other", SessionID: sp("me"), Name: "list"}); err == nil {
+	if _, err := r.s.CallTool(context.Background(), CallParams{Server: "other", SessionID: new("me"), Name: "list"}); err == nil {
 		t.Fatal("wrong server answered")
 	}
 }
 
 func TestAddOwnOnceSchedulesImmediately(t *testing.T) {
 	r := newRig(t)
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "check MR", "conditions": []string{"work.target"}, "limits": []string{"weekly>90"}})
+	text, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "check MR", "conditions": []string{"work.target"}, "limits": []string{"weekly>90"}})
 	if isErr {
 		t.Fatalf("%q", text)
 	}
@@ -266,7 +264,7 @@ func TestAddOwnOnceSchedulesImmediately(t *testing.T) {
 
 func TestAddOwnRecurring(t *testing.T) {
 	r := newRig(t)
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly"})
+	text, isErr := r.call(t, new("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "weekly"})
 	if isErr || len(r.sched.recArgs) != 1 || r.sched.recArgs[0].Session != "me" || !strings.Contains(text, "w-rec") {
 		t.Fatalf("%q %v", text, r.sched.recArgs)
 	}
@@ -274,14 +272,14 @@ func TestAddOwnRecurring(t *testing.T) {
 
 func TestAddNamingYourOwnIDExplicitlyStillSchedulesDirectly(t *testing.T) {
 	r := newRig(t)
-	if _, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "me"}); isErr || len(r.appr.submitted) != 0 {
+	if _, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "me"}); isErr || len(r.appr.submitted) != 0 {
 		t.Fatal("self target needed approval")
 	}
 }
 
 func TestAddForAnotherSessionAsksTheUserInTheSameCall(t *testing.T) {
 	r := newRig(t)
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "full text of the message", "session": "other", "conditions": []string{"work.target"}})
+	text, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "full text of the message", "session": "other", "conditions": []string{"work.target"}})
 	if isErr || text != "Approved by the user: scheduled w-x" {
 		t.Fatalf("%v %q", isErr, text)
 	}
@@ -301,7 +299,7 @@ func TestAddForAnotherSessionAsksTheUserInTheSameCall(t *testing.T) {
 func TestAskRefusalSurfacesAsToolError(t *testing.T) {
 	r := newRig(t)
 	r.appr.text, r.appr.isErr = "Denied by the user; nothing was done.", true
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "other"})
+	text, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": "other"})
 	if !isErr || text != "Denied by the user; nothing was done." {
 		t.Fatalf("%v %q", isErr, text)
 	}
@@ -328,7 +326,7 @@ func TestDefaultCallIDIsTheHostRequestID(t *testing.T) {
 
 func TestAddForAnotherSessionByTitleResolvesToID(t *testing.T) {
 	r := newRig(t)
-	if _, isErr := r.call(t, sp("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "x", "session": "Child"}); isErr {
+	if _, isErr := r.call(t, new("me"), "add", map[string]any{"calendar": "Mon 09:00", "message": "x", "session": "Child"}); isErr {
 		t.Fatal("title not resolved")
 	}
 	if r.appr.submitted[0].Target != "child" {
@@ -339,7 +337,7 @@ func TestAddForAnotherSessionByTitleResolvesToID(t *testing.T) {
 func TestAddTargetErrors(t *testing.T) {
 	r := newRig(t)
 	for _, target := range []string{"Twin", "nobody", "dead"} {
-		text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": target})
+		text, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "x", "session": target})
 		if !isErr {
 			t.Errorf("target %s accepted: %q", target, text)
 		}
@@ -361,7 +359,7 @@ func TestAddArgumentErrors(t *testing.T) {
 		"unknown field":             {"message": "x", "when": "tomorrow 09:00", "session_id": "other"},
 	}
 	for name, args := range cases {
-		text, isErr := r.call(t, sp("me"), "add", args)
+		text, isErr := r.call(t, new("me"), "add", args)
 		if !isErr {
 			t.Errorf("%s accepted: %q", name, text)
 		}
@@ -373,7 +371,7 @@ func TestAddArgumentErrors(t *testing.T) {
 
 func TestAddOversizedCrossSessionMessageIsRejectedBeforeQueueing(t *testing.T) {
 	r := newRig(t)
-	text, isErr := r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": strings.Repeat("x", approvals.MaxMessageBytes+1), "session": "other"})
+	text, isErr := r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": strings.Repeat("x", approvals.MaxMessageBytes+1), "session": "other"})
 	if !isErr || !strings.Contains(text, "bytes") {
 		t.Fatalf("%q", text)
 	}
@@ -388,7 +386,7 @@ func seed(r *rig) {
 func TestListShowsOnlyOwnWakeups(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "list", map[string]any{})
+	text, isErr := r.call(t, new("me"), "list", map[string]any{})
 	if isErr {
 		t.Fatalf("%q", text)
 	}
@@ -419,7 +417,7 @@ func TestListShowsOnlyOwnWakeups(t *testing.T) {
 func TestListWithSessionArgumentIsRefusedForOthers(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "list", map[string]any{"session": "other"})
+	text, isErr := r.call(t, new("me"), "list", map[string]any{"session": "other"})
 	if !isErr || strings.Contains(text, "SECRET OF OTHER") {
 		t.Fatalf("%q", text)
 	}
@@ -428,7 +426,7 @@ func TestListWithSessionArgumentIsRefusedForOthers(t *testing.T) {
 func TestEditOwn(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	_, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "mine2", "message": "changed", "no_limits": true, "limits": nil})
+	_, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "mine2", "message": "changed", "no_limits": true, "limits": nil})
 	if isErr {
 		t.Fatal("own edit refused")
 	}
@@ -440,7 +438,7 @@ func TestEditOwn(t *testing.T) {
 func TestEditMapsEveryField(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	_, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "mine2", "when": "tomorrow 09:00", "conditions": []string{"work.target"}, "limits": []string{"session>50"}, "no_conditions": true})
+	_, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "mine2", "when": "tomorrow 09:00", "conditions": []string{"work.target"}, "limits": []string{"session>50"}, "no_conditions": true})
 	if isErr {
 		t.Fatal("refused")
 	}
@@ -453,11 +451,11 @@ func TestEditMapsEveryField(t *testing.T) {
 func TestEditAnotherSessionsWakeupWithoutScopeIsRefusedAndDoesNotLeak(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "theirs", "message": "hijack"})
+	text, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "theirs", "message": "hijack"})
 	if !isErr || strings.Contains(text, "SECRET OF OTHER") || !strings.Contains(text, "no pending wakeup") {
 		t.Fatalf("%q", text)
 	}
-	missing, _ := r.call(t, sp("me"), "edit", map[string]any{"id": "does-not-exist", "message": "x"})
+	missing, _ := r.call(t, new("me"), "edit", map[string]any{"id": "does-not-exist", "message": "x"})
 	if missing != text && strings.ReplaceAll(missing, "does-not-exist", "theirs") != text {
 		t.Fatalf("existence leak: foreign %q vs missing %q", text, missing)
 	}
@@ -469,7 +467,7 @@ func TestEditAnotherSessionsWakeupWithoutScopeIsRefusedAndDoesNotLeak(t *testing
 func TestEditAnotherSessionsWakeupWithScopeNeedsApproval(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "theirs", "session": "other", "message": "new words"})
+	text, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "theirs", "session": "other", "message": "new words"})
 	if isErr || len(r.sched.calls) != 0 || len(r.appr.submitted) != 1 {
 		t.Fatalf("%q calls=%v", text, r.sched.calls)
 	}
@@ -482,7 +480,7 @@ func TestEditAnotherSessionsWakeupWithScopeNeedsApproval(t *testing.T) {
 func TestRetargetingOwnWakeupToAnotherSessionNeedsApproval(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	_, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
+	_, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
 	if isErr || len(r.sched.calls) != 0 || len(r.appr.submitted) != 1 {
 		t.Fatalf("calls=%v submitted=%d", r.sched.calls, len(r.appr.submitted))
 	}
@@ -495,7 +493,7 @@ func TestRetargetingOwnWakeupToAnotherSessionNeedsApproval(t *testing.T) {
 func TestEditWithScopeNamingTheWrongOwnerIsRefused(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	if _, isErr := r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "session": "other", "message": "x"}); !isErr || len(r.appr.submitted) != 0 || len(r.sched.calls) != 0 {
+	if _, isErr := r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "session": "other", "message": "x"}); !isErr || len(r.appr.submitted) != 0 || len(r.sched.calls) != 0 {
 		t.Fatal("a scope naming a session that does not own the wakeup must be refused")
 	}
 }
@@ -503,7 +501,7 @@ func TestEditWithScopeNamingTheWrongOwnerIsRefused(t *testing.T) {
 func TestCancelOwnMultiple(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "cancel", map[string]any{"ids": []string{"mine1", "mine2", "ghost"}})
+	text, isErr := r.call(t, new("me"), "cancel", map[string]any{"ids": []string{"mine1", "mine2", "ghost"}})
 	if isErr {
 		t.Fatalf("%q", text)
 	}
@@ -518,7 +516,7 @@ func TestCancelOwnMultiple(t *testing.T) {
 func TestCancelForeignIDIsRefusedWithoutScope(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	text, isErr := r.call(t, sp("me"), "cancel", map[string]any{"ids": []string{"theirs"}})
+	text, isErr := r.call(t, new("me"), "cancel", map[string]any{"ids": []string{"theirs"}})
 	if len(r.sched.calls) != 0 || len(r.appr.submitted) != 0 {
 		t.Fatalf("acted: %v", r.sched.calls)
 	}
@@ -533,10 +531,10 @@ func TestCancelForeignIDIsRefusedWithoutScope(t *testing.T) {
 func TestCancelForeignWithScopeNeedsApprovalOneIDOnly(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	if text, isErr := r.call(t, sp("me"), "cancel", map[string]any{"ids": []string{"theirs", "x"}, "session": "other"}); !isErr {
+	if text, isErr := r.call(t, new("me"), "cancel", map[string]any{"ids": []string{"theirs", "x"}, "session": "other"}); !isErr {
 		t.Fatalf("multi foreign accepted: %q", text)
 	}
-	text, isErr := r.call(t, sp("me"), "cancel", map[string]any{"ids": []string{"theirs"}, "session": "other"})
+	text, isErr := r.call(t, new("me"), "cancel", map[string]any{"ids": []string{"theirs"}, "session": "other"})
 	if isErr || len(r.appr.submitted) != 1 || len(r.sched.calls) != 0 {
 		t.Fatalf("%q", text)
 	}
@@ -548,7 +546,7 @@ func TestCancelForeignWithScopeNeedsApprovalOneIDOnly(t *testing.T) {
 func TestCancelAcceptsSingleIDField(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	if _, isErr := r.call(t, sp("me"), "cancel", map[string]any{"id": "mine1"}); isErr || r.sched.calls[0] != "cancel:mine1" {
+	if _, isErr := r.call(t, new("me"), "cancel", map[string]any{"id": "mine1"}); isErr || r.sched.calls[0] != "cancel:mine1" {
 		t.Fatalf("%v", r.sched.calls)
 	}
 }
@@ -556,21 +554,21 @@ func TestCancelAcceptsSingleIDField(t *testing.T) {
 func TestFireOwnAndForeign(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	if _, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "mine1"}); isErr || r.sched.calls[0] != "fire:mine1" {
+	if _, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "mine1"}); isErr || r.sched.calls[0] != "fire:mine1" {
 		t.Fatalf("%v", r.sched.calls)
 	}
 	r.sched.calls = nil
-	if _, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "theirs"}); !isErr || len(r.sched.calls) != 0 {
+	if _, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "theirs"}); !isErr || len(r.sched.calls) != 0 {
 		t.Fatal("fired a foreign wakeup")
 	}
-	if _, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr || len(r.appr.submitted) != 1 || r.appr.submitted[0].Op != approvals.OpFire {
+	if _, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr || len(r.appr.submitted) != 1 || r.appr.submitted[0].Op != approvals.OpFire {
 		t.Fatal("scoped foreign fire must queue approval")
 	}
 }
 
 func TestWorkdirIsPerCallerAndCreated(t *testing.T) {
 	r := newRig(t)
-	text, isErr := r.call(t, sp("me"), "workdir", map[string]any{})
+	text, isErr := r.call(t, new("me"), "workdir", map[string]any{})
 	want := filepath.Join(r.dir, "me")
 	if isErr || !strings.Contains(text, want) {
 		t.Fatalf("%q", text)
@@ -578,7 +576,7 @@ func TestWorkdirIsPerCallerAndCreated(t *testing.T) {
 	if st, err := os.Stat(want); err != nil || !st.IsDir() {
 		t.Fatalf("not created: %v", err)
 	}
-	if text, isErr := r.call(t, sp("me"), "workdir", map[string]any{"session": "other"}); !isErr {
+	if text, isErr := r.call(t, new("me"), "workdir", map[string]any{"session": "other"}); !isErr {
 		t.Fatalf("foreign workdir allowed: %q", text)
 	}
 }
@@ -586,7 +584,6 @@ func TestWorkdirIsPerCallerAndCreated(t *testing.T) {
 func TestWorkdirRejectsPathLikeSessionIDs(t *testing.T) {
 	r := newRig(t)
 	for _, id := range []string{"../x", "a/b", "", ".."} {
-		id := id
 		if text, isErr := r.call(t, &id, "workdir", map[string]any{}); !isErr {
 			t.Errorf("caller %q accepted: %q", id, text)
 		}
@@ -599,7 +596,7 @@ func TestWorkdirRejectsPathLikeSessionIDs(t *testing.T) {
 func TestMalformedArgumentsAreToolErrorsNotCrashes(t *testing.T) {
 	r := newRig(t)
 	for _, raw := range []string{`null`, `[]`, `"x"`, `{"message": 5}`, `{"conditions": "work.target"}`, ``} {
-		res, err := r.s.CallTool(context.Background(), CallParams{Server: ServerName, SessionID: sp("me"), Name: "add", Arguments: json.RawMessage(raw)})
+		res, err := r.s.CallTool(context.Background(), CallParams{Server: ServerName, SessionID: new("me"), Name: "add", Arguments: json.RawMessage(raw)})
 		if err != nil {
 			t.Errorf("%q: protocol error %v", raw, err)
 			continue
@@ -701,8 +698,8 @@ func TestApplierRevalidatesTargetIsStillLive(t *testing.T) {
 
 func TestForeignRequestsAreCheckedBySyntaxOnlyAndOwnOnesInFull(t *testing.T) {
 	r := newRig(t)
-	r.call(t, sp("me"), "add", map[string]any{"session": "other", "when": "tomorrow 09:00", "message": "m", "conditions": []string{"x.target"}})
-	r.call(t, sp("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "m"})
+	r.call(t, new("me"), "add", map[string]any{"session": "other", "when": "tomorrow 09:00", "message": "m", "conditions": []string{"x.target"}})
+	r.call(t, new("me"), "add", map[string]any{"when": "tomorrow 09:00", "message": "m"})
 	if strings.Join(r.sched.prechecks, ",") != "once:syntaxonly=true,once:syntaxonly=false" {
 		t.Fatalf("%v", r.sched.prechecks)
 	}
@@ -711,8 +708,8 @@ func TestForeignRequestsAreCheckedBySyntaxOnlyAndOwnOnesInFull(t *testing.T) {
 func TestForeignEditPrecheckIsSyntaxOnlyAndRetargetOfOwnIsForeign(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
-	r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "message": "plain own edit"})
+	r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
+	r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "message": "plain own edit"})
 	if strings.Join(r.sched.prechecks, ",") != "edit:syntaxonly=true,edit:syntaxonly=false" {
 		t.Fatalf("%v", r.sched.prechecks)
 	}
@@ -721,9 +718,9 @@ func TestForeignEditPrecheckIsSyntaxOnlyAndRetargetOfOwnIsForeign(t *testing.T) 
 func TestRetargetAndForeignOpsCarryTheCurrentRecordInTheRequest(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
-	r.call(t, sp("me"), "fire", map[string]any{"id": "theirs", "session": "other"})
-	r.call(t, sp("me"), "cancel", map[string]any{"id": "theirs", "session": "other"})
+	r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "new_session": "other"})
+	r.call(t, new("me"), "fire", map[string]any{"id": "theirs", "session": "other"})
+	r.call(t, new("me"), "cancel", map[string]any{"id": "theirs", "session": "other"})
 	pending := r.appr.submitted
 	if len(pending) != 3 {
 		t.Fatalf("%d requests", len(pending))
@@ -775,7 +772,7 @@ func TestApplyEditPassesTheRequesterAsAuthorOfTheMessage(t *testing.T) {
 func TestOwnEditPassesTheCallerAsAuthor(t *testing.T) {
 	r := newRig(t)
 	seed(r)
-	r.call(t, sp("me"), "edit", map[string]any{"id": "mine1", "message": "changed"})
+	r.call(t, new("me"), "edit", map[string]any{"id": "mine1", "message": "changed"})
 	if r.sched.editSpec.By != "me" {
 		t.Fatalf("%+v", r.sched.editSpec)
 	}
@@ -785,16 +782,16 @@ func TestProbingForeignWakeupIdsIsThrottledPerCaller(t *testing.T) {
 	r := newRig(t)
 	seed(r)
 	for i := range maxMissesPerHour {
-		text, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": fmt.Sprint("guess", i), "session": "other"})
+		text, isErr := r.call(t, new("me"), "fire", map[string]any{"id": fmt.Sprint("guess", i), "session": "other"})
 		if !isErr || strings.Contains(text, "too many lookups") {
 			t.Fatalf("miss %d: %q", i, text)
 		}
 	}
-	text, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "theirs", "session": "other"})
+	text, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "theirs", "session": "other"})
 	if !isErr || !strings.Contains(text, "too many lookups") || len(r.appr.submitted) != 0 {
 		t.Fatalf("not throttled: %q %v", text, r.appr.submitted)
 	}
-	if _, isErr := r.call(t, sp("child"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
+	if _, isErr := r.call(t, new("child"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
 		t.Fatal("throttle leaked to another caller")
 	}
 }
@@ -803,9 +800,9 @@ func TestOwnMissesAndHitsDoNotCountTowardsTheProbeLimit(t *testing.T) {
 	r := newRig(t)
 	seed(r)
 	for i := range maxMissesPerHour * 2 {
-		r.call(t, sp("me"), "cancel", map[string]any{"id": fmt.Sprint("own", i)})
+		r.call(t, new("me"), "cancel", map[string]any{"id": fmt.Sprint("own", i)})
 	}
-	if _, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
+	if _, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
 		t.Fatal("own misses were counted")
 	}
 }
@@ -816,10 +813,10 @@ func TestProbeLimitExpiresAfterAnHour(t *testing.T) {
 	clock := base
 	r.s.d.Now = func() time.Time { return clock }
 	for i := range maxMissesPerHour {
-		r.call(t, sp("me"), "fire", map[string]any{"id": fmt.Sprint("guess", i), "session": "other"})
+		r.call(t, new("me"), "fire", map[string]any{"id": fmt.Sprint("guess", i), "session": "other"})
 	}
 	clock = clock.Add(61 * time.Minute)
-	if text, isErr := r.call(t, sp("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
+	if text, isErr := r.call(t, new("me"), "fire", map[string]any{"id": "theirs", "session": "other"}); isErr {
 		t.Fatalf("still throttled: %q", text)
 	}
 }

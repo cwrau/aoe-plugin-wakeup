@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,7 +100,7 @@ func Evaluate(exprs []string, usagePath string, now time.Time) (Outcome, string)
 			continue
 		}
 		window, op, want, account := m[1], m[2], m[3], m[4]
-		if account != "" && !contains(accountNames(doc), account) {
+		if account != "" && !slices.Contains(accountNames(doc), account) {
 			unknown = append(unknown, fmt.Sprintf("account %s not in usage data", account))
 			continue
 		}
@@ -148,17 +149,8 @@ func Validate(expr, usagePath string) error {
 		return nil
 	}
 	names := accountNames(doc)
-	if !contains(names, account) {
+	if !slices.Contains(names, account) {
 		return fmt.Errorf("unknown account %q in limit %q; usage data has: %s", account, expr, strings.Join(names, ", "))
 	}
 	return nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }

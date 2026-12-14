@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
@@ -71,11 +72,11 @@ func (h *Hub) Set(ctx context.Context, section string, payload any, cmp string) 
 
 func (h *Hub) combined() ([]byte, string) {
 	doc := map[string]any{"version": Version}
-	key := ""
+	var key strings.Builder
 	for _, name := range []string{SectionDecisions, SectionWakeups} {
 		if p, ok := h.parts[name]; ok {
 			doc[name] = p.raw
-			key += name + "=" + p.cmp + "\n"
+			key.WriteString(name + "=" + p.cmp + "\n")
 		}
 	}
 	body, _ := json.Marshal(doc)
@@ -83,9 +84,9 @@ func (h *Hub) combined() ([]byte, string) {
 		delete(doc, SectionWakeups)
 		doc["truncated"] = SectionWakeups
 		body, _ = json.Marshal(doc)
-		key += "truncated"
+		key.WriteString("truncated")
 	}
-	return body, key
+	return body, key.String()
 }
 
 const LinkPrefix = "session."

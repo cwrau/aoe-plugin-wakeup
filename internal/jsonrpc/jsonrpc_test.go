@@ -86,7 +86,7 @@ func TestSlowHandlerDoesNotBlockReplyDelivery(t *testing.T) {
 	var req struct {
 		ID int `json:"id"`
 	}
-	line := strings.SplitN(out.String(), "\n", 2)[0]
+	line, _, _ := strings.Cut(out.String(), "\n")
 	if err := json.Unmarshal([]byte(line), &req); err != nil || req.ID < 1_000_000 {
 		t.Fatalf("call id: %s", line)
 	}
