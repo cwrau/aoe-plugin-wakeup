@@ -1,0 +1,17 @@
+.aoe-build/
+
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*.log
+
+*.exe
+*.test
+*.out
+/bin/
+
+node_modules/
+test-results/
+playwright-report/
