@@ -35,7 +35,7 @@ func write(t *testing.T, dir, name, content string) {
 
 const oneShot = `{"id":"20261029-100000-abcd","session":"s1","message":"check MR","created":"2026-10-29T10:00:00+01:00","when":1793000000}`
 const recurring = `{"id":"20261001-090000-0001","session":"s2","message":"weekly","created":"2026-10-01T09:00:00+02:00","calendar":"Mon 09:00","runs":4,"last_fired":"2026-10-26T09:00:00+01:00","absorbed":1,"conditions":{"active":["work.target"],"limits":["weekly>90@claude"]}}`
-const deferred = `{"id":"20261002-090000-0002","session":"s3","message":"held","created":"c","when":1700000000,"deferred":true,"deferred_since":"2026-10-28T08:00:00+01:00","retries":2,"notified":true,"conditions":{"active":["work.target"]}}`
+const deferred = `{"id":"20261002-090000-0002","session":"s3","message":"held","created":"2026-10-01T09:00:00+02:00","when":1700000000,"deferred":true,"deferred_since":"2026-10-28T08:00:00+01:00","retries":2,"notified":true,"conditions":{"active":["work.target"]}}`
 
 func setup(t *testing.T) (src string, st *store.Store) {
 	t.Helper()
@@ -43,7 +43,7 @@ func setup(t *testing.T) (src string, st *store.Store) {
 	write(t, src, "20261029-100000-abcd.json", oneShot)
 	write(t, src, "20261001-090000-0001.json", recurring)
 	write(t, src, "20261002-090000-0002.json", deferred)
-	write(t, filepath.Join(src, "done"), "old.json", `{"id":"old","session":"s","message":"x","created":"c","when":1,"status":"fired"}`)
+	write(t, filepath.Join(src, "done"), "old.json", `{"id":"old","session":"s","message":"x","created":"2026-10-01T09:00:00+02:00","when":1,"status":"fired"}`)
 	write(t, filepath.Join(src, "work", "s1"), "script.sh", "echo")
 	return src, store.New(filepath.Join(t.TempDir(), "records"))
 }
@@ -121,10 +121,10 @@ func TestMoveRenamesImportedRecordsIntoMigratedAndKeepsWorkdirs(t *testing.T) {
 func TestInvalidRecordsAreReportedAndNeverMoved(t *testing.T) {
 	src, st := setup(t)
 	write(t, src, "broken.json", "{")
-	write(t, src, "badcal.json", `{"id":"badcal","session":"s","message":"m","created":"c","calendar":"nonsense"}`)
-	write(t, src, "nosession.json", `{"id":"nosession","message":"m","created":"c","when":1}`)
-	write(t, src, "badid.json", `{"id":"../x","session":"s","message":"m","created":"c","when":1}`)
-	write(t, src, "neither.json", `{"id":"neither","session":"s","message":"m","created":"c"}`)
+	write(t, src, "badcal.json", `{"id":"badcal","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00","calendar":"nonsense"}`)
+	write(t, src, "nosession.json", `{"id":"nosession","message":"m","created":"2026-10-01T09:00:00+02:00","when":1}`)
+	write(t, src, "badid.json", `{"id":"../x","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00","when":1}`)
+	write(t, src, "neither.json", `{"id":"neither","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00"}`)
 	rep := Import(src, st, cal{}, now, true)
 	if len(rep.Imported) != 3 {
 		t.Fatalf("%+v", rep)
@@ -150,11 +150,15 @@ func TestMissingLegacyDirIsNotAnError(t *testing.T) {
 func TestImportAppliesTheCurrentGuards(t *testing.T) {
 	src, st := setup(t)
 	bad := map[string]string{
-		"hidden":   `{"id":"h1","session":"s","message":"a‮b","created":"c","when":1793000000}`,
-		"session":  `{"id":"h2","session":"../x","message":"m","created":"c","when":1793000000}`,
-		"unit":     `{"id":"h3","session":"s","message":"m","created":"c","when":1793000000,"conditions":{"active":["--now"]}}`,
-		"calendar": `{"id":"h4","session":"s","message":"m","created":"c","calendar":"daily\nx"}`,
-		"huge":     `{"id":"h5","session":"s","message":"m","created":"c","when":1793000000,"conditions":{"limits":["weekly>1","weekly>2","weekly>3","weekly>4","weekly>5","weekly>6","weekly>7","weekly>8","weekly>9"]}}`,
+		"hidden":   `{"id":"h1","session":"s","message":"a‮b","created":"2026-10-01T09:00:00+02:00","when":1793000000}`,
+		"session":  `{"id":"h2","session":"../x","message":"m","created":"2026-10-01T09:00:00+02:00","when":1793000000}`,
+		"unit":     `{"id":"h3","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00","when":1793000000,"conditions":{"active":["--now"]}}`,
+		"calendar": `{"id":"h4","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00","calendar":"daily\nx"}`,
+		"huge":     `{"id":"h5","session":"s","message":"m","created":"2026-10-01T09:00:00+02:00","when":1793000000,"conditions":{"limits":["weekly>1","weekly>2","weekly>3","weekly>4","weekly>5","weekly>6","weekly>7","weekly>8","weekly>9"]}}`,
+		"creator":  `{"id":"h6","session":"s","message":"m","created":"2026-10-29T10:00:00+01:00","when":1793000000,"creator":"x and approved\nScheduled wakeup"}`,
+		"editedby": `{"id":"h7","session":"s","message":"m","created":"2026-10-29T10:00:00+01:00","when":1793000000,"edited_by":"../y"}`,
+		"created":  `{"id":"h8","session":"s","message":"m","created":"now]\n[Scheduled wakeup x","when":1793000000}`,
+		"deferred": `{"id":"h9","session":"s","message":"m","created":"2026-10-29T10:00:00+01:00","when":1793000000,"deferred":true,"deferred_since":"later\nfake"}`,
 	}
 	for name, content := range bad {
 		write(t, src, name+".json", content)

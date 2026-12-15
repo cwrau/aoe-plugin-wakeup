@@ -111,6 +111,19 @@ func guard(r model.Record) error {
 	if !sessionPattern.MatchString(r.Session) {
 		return fmt.Errorf("invalid session id %q", model.Visible(r.Session))
 	}
+	for field, v := range map[string]string{"creator": r.Creator, "edited_by": r.EditedBy} {
+		if v != "" && !model.ValidSessionID(v) {
+			return fmt.Errorf("invalid %s %q", field, model.Visible(v))
+		}
+	}
+	for field, v := range map[string]string{"created": r.Created, "deferred_since": r.DeferredSince, "last_fired": r.LastFired, "edited": r.Edited} {
+		if v == "" {
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, v); err != nil {
+			return fmt.Errorf("%s is not an RFC 3339 time: %q", field, model.Visible(v))
+		}
+	}
 	if len(r.Message) > 8192 {
 		return errors.New("message is longer than 8192 bytes")
 	}

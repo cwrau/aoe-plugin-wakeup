@@ -516,7 +516,7 @@ func TestImportLegacyThroughProviderCall(t *testing.T) {
 	dir := t.TempDir()
 	legacyDir := filepath.Join(dir, "aoe-wakeup")
 	_ = os.MkdirAll(legacyDir, 0o755)
-	old := `{"id":"20261001-090000-0001","session":"me","message":"migrated weekly","created":"c","calendar":"Mon 09:00","runs":2}`
+	old := `{"id":"20261001-090000-0001","session":"me","message":"migrated weekly","created":"2026-10-01T09:00:00+02:00","calendar":"Mon 09:00","runs":2}`
 	_ = os.WriteFile(filepath.Join(legacyDir, "20261001-090000-0001.json"), []byte(old), 0o644)
 	h := startWorker(t, dir, sessionsJSON)
 
