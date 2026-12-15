@@ -36,9 +36,7 @@ type Scheduler interface {
 	AddOnce(context.Context, engine.NewOnce) (model.Record, error)
 	AddRecurring(context.Context, engine.NewRecurring) (model.Record, error)
 	Edit(context.Context, string, engine.EditSpec) (model.Record, error)
-	Cancel(context.Context, string) error
 	CancelIf(context.Context, string, engine.Check) error
-	FireNow(context.Context, string) error
 	FireNowIf(context.Context, string, engine.Check) error
 	Get(string) (model.Record, bool, error)
 	List() ([]model.Record, error)
@@ -454,11 +452,21 @@ func (s *Server) edit(ctx context.Context, caller string, raw json.RawMessage) R
 		}
 		return s.request(ctx, approvals.Request{Op: approvals.OpEdit, Requester: caller, Target: target, Payload: payload})
 	}
+	spec.Check = ownedCheck(a.ID, caller)
 	r, err := s.d.Sched.Edit(ctx, a.ID, spec)
 	if err != nil {
 		return fail("%v", err)
 	}
 	return ok(describe(r))
+}
+
+func ownedCheck(id, caller string) engine.Check {
+	return func(rec model.Record) error {
+		if rec.Session != caller {
+			return fmt.Errorf("no pending wakeup %s for this session", id)
+		}
+		return nil
+	}
 }
 
 func (s *Server) cancel(ctx context.Context, caller string, raw json.RawMessage) Result {
@@ -499,7 +507,7 @@ func (s *Server) cancel(ctx context.Context, caller string, raw json.RawMessage)
 			failed = true
 			continue
 		}
-		if err := s.d.Sched.Cancel(ctx, id); err != nil {
+		if err := s.d.Sched.CancelIf(ctx, id, ownedCheck(id, caller)); err != nil {
 			lines = append(lines, fmt.Sprintf("%s: %v", id, err))
 			failed = true
 			continue
@@ -526,7 +534,7 @@ func (s *Server) fire(ctx context.Context, caller string, raw json.RawMessage) R
 	if !own {
 		return s.request(ctx, approvals.Request{Op: approvals.OpFire, Requester: caller, Target: target, Payload: approvals.Payload{WakeupID: a.ID, Snap: approvals.SnapshotOf(rec)}})
 	}
-	if err := s.d.Sched.FireNow(ctx, a.ID); err != nil {
+	if err := s.d.Sched.FireNowIf(ctx, a.ID, ownedCheck(a.ID, caller)); err != nil {
 		return fail("%v", err)
 	}
 	return ok("fired " + a.ID + " (conditions and limit filters still apply)")

@@ -26,6 +26,13 @@ type fakeSched struct {
 	recArgs   []engine.NewRecurring
 	editSpec  engine.EditSpec
 	err       error
+	race      func()
+}
+
+func (f *fakeSched) raced() {
+	if f.race != nil {
+		f.race()
+	}
 }
 
 func (f *fakeSched) PrecheckOnce(n engine.NewOnce) error {
@@ -66,6 +73,7 @@ func (f *fakeSched) AddRecurring(_ context.Context, n engine.NewRecurring) (mode
 	return r, nil
 }
 func (f *fakeSched) Edit(_ context.Context, id string, s engine.EditSpec) (model.Record, error) {
+	f.raced()
 	if s.Check != nil {
 		if err := s.Check(f.records[id]); err != nil {
 			return model.Record{}, err
@@ -75,24 +83,20 @@ func (f *fakeSched) Edit(_ context.Context, id string, s engine.EditSpec) (model
 	f.editSpec = s
 	return f.records[id], f.err
 }
-func (f *fakeSched) Cancel(_ context.Context, id string) error {
+func (f *fakeSched) CancelIf(_ context.Context, id string, check engine.Check) error {
+	f.raced()
+	if err := check(f.records[id]); err != nil {
+		return err
+	}
 	f.calls = append(f.calls, "cancel:"+id)
 	delete(f.records, id)
 	return f.err
 }
-func (f *fakeSched) CancelIf(ctx context.Context, id string, check engine.Check) error {
+func (f *fakeSched) FireNowIf(_ context.Context, id string, check engine.Check) error {
+	f.raced()
 	if err := check(f.records[id]); err != nil {
 		return err
 	}
-	return f.Cancel(ctx, id)
-}
-func (f *fakeSched) FireNowIf(ctx context.Context, id string, check engine.Check) error {
-	if err := check(f.records[id]); err != nil {
-		return err
-	}
-	return f.FireNow(ctx, id)
-}
-func (f *fakeSched) FireNow(_ context.Context, id string) error {
 	f.calls = append(f.calls, "fire:"+id)
 	return f.err
 }
@@ -510,6 +514,36 @@ func TestCancelOwnMultiple(t *testing.T) {
 	}
 	if !strings.Contains(text, "cancelled mine1") || !strings.Contains(text, "no pending wakeup ghost") {
 		t.Fatalf("%q", text)
+	}
+}
+
+func TestOwnChangesRefuseAWakeupMovedToAnotherSessionMeanwhile(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"cancel", map[string]any{"id": "mine1"}},
+		{"fire", map[string]any{"id": "mine1"}},
+		{"edit", map[string]any{"id": "mine1", "message": "hijacked"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			r := newRig(t)
+			seed(r)
+			r.sched.race = func() {
+				rec := r.sched.records["mine1"]
+				rec.Session = "other"
+				r.sched.records["mine1"] = rec
+			}
+			if _, isErr := r.call(t, new("me"), tc.tool, tc.args); !isErr {
+				t.Fatal("must fail once the wakeup belongs to another session")
+			}
+			if len(r.sched.calls) != 0 || len(r.appr.submitted) != 0 {
+				t.Fatalf("calls %v, asked %v", r.sched.calls, r.appr.submitted)
+			}
+			if _, ok := r.sched.records["mine1"]; !ok {
+				t.Fatal("the moved wakeup was removed")
+			}
+		})
 	}
 }
 
