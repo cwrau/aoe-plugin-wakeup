@@ -9,11 +9,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 )
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+const MaxDone = 500
 
 type Store struct{ dir string }
 
@@ -126,5 +129,42 @@ func (s *Store) Retire(id, status, at string) error {
 		return err
 	}
 	p, _ := s.path(id)
-	return os.Remove(p)
+	if err := os.Remove(p); err != nil {
+		return err
+	}
+	return s.pruneDone()
+}
+
+func (s *Store) pruneDone() error {
+	dir := filepath.Join(s.dir, "done")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	type finished struct {
+		name string
+		mod  time.Time
+	}
+	var all []finished
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		all = append(all, finished{e.Name(), info.ModTime()})
+	}
+	if len(all) <= MaxDone {
+		return nil
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].mod.Before(all[j].mod) })
+	var errs []error
+	for _, f := range all[:len(all)-MaxDone] {
+		if err := os.Remove(filepath.Join(dir, f.name)); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 )
@@ -49,6 +51,37 @@ func TestRetireMovesToDoneWithStatus(t *testing.T) {
 		if !contains(string(done), want) {
 			t.Fatalf("done record misses %s: %s", want, done)
 		}
+	}
+}
+
+func TestRetireKeepsOnlyTheNewestFinishedRecords(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	done := filepath.Join(dir, "done")
+	if err := os.MkdirAll(done, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for i := range MaxDone {
+		p := filepath.Join(done, fmt.Sprintf("old-%04d.json", i))
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, old.Add(time.Duration(i)*time.Second), old.Add(time.Duration(i)*time.Second))
+	}
+	_ = s.Put(rec("a"))
+	if err := s.Retire("a", "fired", "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(done)
+	if len(entries) != MaxDone {
+		t.Fatalf("%d finished records kept, want %d", len(entries), MaxDone)
+	}
+	if _, err := os.Stat(filepath.Join(done, "a.json")); err != nil {
+		t.Fatal("the newest finished record was removed")
+	}
+	if _, err := os.Stat(filepath.Join(done, "old-0000.json")); !os.IsNotExist(err) {
+		t.Fatal("the oldest finished record was kept")
 	}
 }
 
