@@ -47,13 +47,77 @@ func TestActivityCountsPerSession(t *testing.T) {
 	}
 }
 
-func TestActivityBadgeAndValues(t *testing.T) {
-	a := SessionActivity{Total: 3, Deferred: 1, Recurring: 1, Once: 2}
-	b := a.Badge("s1")
-	if b["text"] != "3" || b["icon"] != "clock" || b["tone"] != "neutral" || b["href"] != PagePath+"?link=session.s1" || !strings.Contains(b["tooltip"].(string), "3 pending wakeups, 1 deferred") {
+func TestActivityTracksTheSoonestWakeupThatIsNotDeferred(t *testing.T) {
+	recs := []model.Record{rec("a", "s1", now.Add(3*time.Hour), "m"), deferredRec("b", "s1"), recurringRec("c", "s1"), deferredRec("d", "s2")}
+	recs[1].When = now.Add(-time.Hour).Unix()
+	got := Activity(recs)
+	if !got["s1"].Next.Equal(now.Add(time.Hour)) {
+		t.Fatalf("s1 next %v", got["s1"].Next)
+	}
+	if !got["s2"].Next.IsZero() {
+		t.Fatalf("s2 next %v", got["s2"].Next)
+	}
+}
+
+func TestBadgeShowsTheNextTimeInTheWorkersZone(t *testing.T) {
+	berlin := time.FixedZone("CET", 3600)
+	at := time.Date(2026, 10, 29, 12, 0, 0, 0, berlin)
+	for _, c := range []struct {
+		next time.Time
+		want string
+	}{
+		{time.Date(2026, 10, 29, 14, 30, 0, 0, berlin), "14:30"},
+		{time.Date(2026, 10, 29, 13, 30, 0, 0, time.UTC), "14:30"},
+		{time.Date(2026, 10, 29, 9, 0, 0, 0, berlin), "09:00"},
+		{time.Date(2026, 10, 30, 9, 0, 0, 0, berlin), "Fri 09:00"},
+		{time.Date(2026, 11, 4, 23, 59, 0, 0, berlin), "Wed 23:59"},
+		{time.Date(2026, 11, 5, 0, 0, 0, 0, berlin), "Nov 5"},
+		{time.Date(2027, 1, 5, 9, 0, 0, 0, berlin), "2027-01-05"},
+		{time.Date(2026, 10, 28, 9, 0, 0, 0, berlin), "Oct 28"},
+	} {
+		b := SessionActivity{Total: 1, Once: 1, Next: c.next}.Badge("s1", at)
+		if b["text"] != c.want {
+			t.Errorf("%v: text %v, want %s", c.next, b["text"], c.want)
+		}
+	}
+}
+
+func TestBadgeTooltipNamesTheFullNextTimeAndTheCounts(t *testing.T) {
+	berlin := time.FixedZone("CET", 3600)
+	at := time.Date(2026, 10, 29, 12, 0, 0, 0, berlin)
+	b := SessionActivity{Total: 3, Deferred: 1, Recurring: 1, Once: 2, Next: time.Date(2026, 10, 30, 9, 0, 0, 0, berlin)}.Badge("s1", at)
+	if b["tooltip"] != "Next wakeup Fri 2026-10-30 09:00 CET; 3 pending wakeups, 1 deferred (waiting on conditions)" {
+		t.Fatalf("%v", b["tooltip"])
+	}
+}
+
+func TestBadgeSaysDeferredWhenEveryWakeupWaitsOnConditions(t *testing.T) {
+	b := SessionActivity{Total: 2, Deferred: 2, Once: 2}.Badge("s1", now)
+	if b["text"] != "deferred" || b["tooltip"] != "2 pending wakeups, 2 deferred (waiting on conditions)" {
 		t.Fatalf("%v", b)
 	}
-	one := SessionActivity{Total: 1, Once: 1}.Badge("s1")
+}
+
+func TestUntilMidnightReachesTheNextLocalDay(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := untilMidnight(time.Date(2026, 10, 29, 23, 30, 0, 0, berlin)); d != 30*time.Minute {
+		t.Fatalf("%v", d)
+	}
+	if d := untilMidnight(time.Date(2026, 10, 25, 0, 30, 0, 0, berlin)); d != 24*time.Hour+30*time.Minute {
+		t.Fatalf("dst day %v", d)
+	}
+}
+
+func TestActivityBadgeAndValues(t *testing.T) {
+	a := SessionActivity{Total: 3, Deferred: 1, Recurring: 1, Once: 2, Next: now.Add(time.Hour)}
+	b := a.Badge("s1", now)
+	if b["text"] != "13:00" || b["icon"] != "clock" || b["tone"] != "neutral" || b["href"] != PagePath+"?link=session.s1" || !strings.Contains(b["tooltip"].(string), "3 pending wakeups, 1 deferred") {
+		t.Fatalf("%v", b)
+	}
+	one := SessionActivity{Total: 1, Once: 1, Next: now.Add(time.Hour)}.Badge("s1", now)
 	if !strings.Contains(one["tooltip"].(string), "1 pending wakeup") || strings.Contains(one["tooltip"].(string), "deferred") {
 		t.Fatalf("%v", one)
 	}
@@ -70,7 +134,7 @@ func TestPublishPushesBadgeColumnAndFacet(t *testing.T) {
 	recs := []model.Record{rec("a", "s1", now.Add(time.Hour), "m"), deferredRec("b", "s1")}
 	s := newSvc(h, c, &recs)
 	s.Publish(context.Background())
-	if len(callsWith(h, "ui.state.set", `"slot":"row-badge"`, `"id":"wakeups"`, `"session_id":"s1"`, `"text":"2"`)) != 1 {
+	if len(callsWith(h, "ui.state.set", `"slot":"row-badge"`, `"id":"wakeups"`, `"session_id":"s1"`, `"text":"13:00"`, `2 pending wakeups`)) != 1 {
 		t.Fatalf("badge: %v", h.calls)
 	}
 	if len(callsWith(h, "ui.state.set", `"slot":"row-column"`, `"id":"wakeups"`, `"session_id":"s1"`, `wakeups:any`, `wakeups:deferred`)) != 1 {
@@ -124,16 +188,16 @@ func TestChangeRepushesOnlyChangedSession(t *testing.T) {
 			sets = append(sets, c)
 		}
 	}
-	if len(sets) != 1 || !strings.Contains(sets[0], `"session_id":"s2"`) || !strings.Contains(sets[0], `"text":"2"`) {
+	if len(sets) != 1 || !strings.Contains(sets[0], `"session_id":"s2"`) || !strings.Contains(sets[0], `"text":"13:00"`) || !strings.Contains(sets[0], `2 pending wakeups`) {
 		t.Fatalf("%v", sets)
 	}
 }
 
 func TestActivityBadgeOpensTheFilteredPage(t *testing.T) {
-	if h := (SessionActivity{Total: 1, Once: 1}).Badge("s1")["href"]; h != PagePath+"?link=session.s1" {
+	if h := (SessionActivity{Total: 1, Once: 1}).Badge("s1", now)["href"]; h != PagePath+"?link=session.s1" {
 		t.Fatalf("%v", h)
 	}
-	if h := (SessionActivity{Total: 1, Once: 1}).Badge("bad id")["href"]; h != PagePath {
+	if h := (SessionActivity{Total: 1, Once: 1}).Badge("bad id", now)["href"]; h != PagePath {
 		t.Fatalf("%v", h)
 	}
 }

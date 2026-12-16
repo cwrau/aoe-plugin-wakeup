@@ -150,12 +150,17 @@ func (s *Service) Poke() {
 
 func (s *Service) Run(ctx context.Context) {
 	s.Publish(ctx)
+	midnight := time.NewTimer(untilMidnight(s.cfg.Now()))
+	defer midnight.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.poke:
 			s.Publish(ctx)
+		case <-midnight.C:
+			s.Publish(ctx)
+			midnight.Reset(untilMidnight(s.cfg.Now()))
 		}
 	}
 }

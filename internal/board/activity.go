@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cwrau/aoe-plugin-wakeup/internal/model"
 	"github.com/cwrau/aoe-plugin-wakeup/internal/page"
@@ -21,6 +22,32 @@ const (
 
 type SessionActivity struct {
 	Total, Deferred, Recurring, Once int
+	Next                             time.Time
+}
+
+func untilMidnight(now time.Time) time.Duration {
+	y, m, d := now.Date()
+	return time.Date(y, m, d+1, 0, 0, 0, 0, now.Location()).Sub(now)
+}
+
+func day(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+func shortTime(next, now time.Time) string {
+	next = next.In(now.Location())
+	days := int(day(next).Sub(day(now)).Hours() / 24)
+	switch {
+	case days == 0:
+		return next.Format("15:04")
+	case days > 0 && days < 7:
+		return next.Format("Mon 15:04")
+	case next.Year() == now.Year():
+		return next.Format("Jan 2")
+	default:
+		return next.Format("2006-01-02")
+	}
 }
 
 func Activity(records []model.Record) map[string]SessionActivity {
@@ -30,6 +57,8 @@ func Activity(records []model.Record) map[string]SessionActivity {
 		a.Total++
 		if r.Deferred {
 			a.Deferred++
+		} else if due := r.Due(); a.Next.IsZero() || due.Before(a.Next) {
+			a.Next = due
 		}
 		if r.Recurring() {
 			a.Recurring++
@@ -48,12 +77,17 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-func (a SessionActivity) Badge(session string) map[string]any {
+func (a SessionActivity) Badge(session string, now time.Time) map[string]any {
 	tip := fmt.Sprintf("%d pending %s", a.Total, plural(a.Total, "wakeup", "wakeups"))
 	if a.Deferred > 0 {
 		tip += fmt.Sprintf(", %d deferred (waiting on conditions)", a.Deferred)
 	}
-	return map[string]any{"text": fmt.Sprint(a.Total), "icon": activityIcon, "tone": "neutral", "href": page.SessionLink(session), "tooltip": tip}
+	text := "deferred"
+	if !a.Next.IsZero() {
+		text = shortTime(a.Next, now)
+		tip = "Next wakeup " + a.Next.In(now.Location()).Format("Mon 2006-01-02 15:04 MST") + "; " + tip
+	}
+	return map[string]any{"text": text, "icon": activityIcon, "tone": "neutral", "href": page.SessionLink(session), "tooltip": tip}
 }
 
 func (a SessionActivity) Values() []string {
@@ -97,12 +131,14 @@ func (s *Service) pushActivity(ctx context.Context, records []model.Record, list
 			s.facetPushed = true
 		}
 	}
+	now := s.cfg.Now()
 	for session, a := range counts {
-		cmp := fmt.Sprintf("%d/%d/%d/%d", a.Total, a.Deferred, a.Recurring, a.Once)
+		badge := a.Badge(session, now)
+		cmp := fmt.Sprintf("%v/%v/%v", badge["text"], badge["tooltip"], a.Values())
 		if s.chips[session] == cmp {
 			continue
 		}
-		ok := s.state(ctx, "ui.state.set", map[string]any{"slot": slotBadge, "id": ActivityID, "session_id": session, "payload": a.Badge(session)})
+		ok := s.state(ctx, "ui.state.set", map[string]any{"slot": slotBadge, "id": ActivityID, "session_id": session, "payload": badge})
 		ok = s.state(ctx, "ui.state.set", map[string]any{"slot": slotColumn, "id": ActivityID, "session_id": session, "payload": map[string]any{"text": "", "filter_values": a.Values()}}) && ok
 		if ok {
 			s.chips[session] = cmp
