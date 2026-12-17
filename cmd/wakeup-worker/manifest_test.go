@@ -34,7 +34,7 @@ func TestManifestAsksThroughTheHostPromptAndDropsTheApprovalUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	toml := string(raw)
-	for _, want := range []string{"api_version = 51", `"mcp.confirm"`, `"mcp.serve"`} {
+	for _, want := range []string{"api_version = 52", `"mcp.confirm"`, `"mcp.serve"`} {
 		if !strings.Contains(toml, want) {
 			t.Errorf("manifest lacks %s", want)
 		}
